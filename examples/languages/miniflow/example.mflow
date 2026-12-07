@@ -1,0 +1,5 @@
+flow greeting
+  /* emit begins a command
+     outside this comment */
+  emit "你好"
+end

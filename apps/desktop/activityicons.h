@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <QtWidgets>
+enum class Activity { Files, Search, History, Run, Settings, Previous, Next, Original, Split, ExpandAll, CollapseAll, Source, Preview };
+inline QIcon activityIcon(Activity kind) {
+    QPixmap pix(48, 48);
+    pix.fill(Qt::transparent);
+    QPainter p(&pix);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2, 2);
+    p.setPen(QPen(QColor("#c0c6cf"), 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    switch (kind) {
+    case Activity::Files:
+        p.drawRoundedRect(QRectF(7, 6, 13, 15), 1, 1);
+        p.drawPolyline(QPolygonF{{4, 17}, {4, 3}, {16, 3}});
+        break;
+    case Activity::Search:
+        p.drawEllipse(QRectF(3, 3, 13, 13));
+        p.drawLine(15, 15, 21, 21);
+        break;
+    case Activity::History:
+        p.drawArc(QRectF(4, 4, 16, 16), 0, 310 * 16);
+        p.drawPolyline(QPolygonF{{2, 9}, {4, 13}, {8, 10}});
+        p.drawPolyline(QPolygonF{{12, 7}, {12, 12}, {16, 14}});
+        break;
+    case Activity::Run:
+        p.drawPolygon(QPolygonF{{6, 4}, {20, 12}, {6, 20}});
+        break;
+    case Activity::Previous:
+        p.drawPolyline(QPolygonF{{6, 15}, {12, 9}, {18, 15}});
+        break;
+    case Activity::Next:
+        p.drawPolyline(QPolygonF{{6, 9}, {12, 15}, {18, 9}});
+        break;
+    case Activity::Original:
+        p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2);
+        p.drawLine(7, 9, 17, 9);
+        p.drawLine(7, 13, 14, 13);
+        break;
+    case Activity::Split:
+        p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2);
+        p.drawLine(12, 4, 12, 20);
+        break;
+    case Activity::ExpandAll:
+        p.drawPolyline(QPolygonF{{6,8},{12,3},{18,8}});
+        p.drawPolyline(QPolygonF{{6,16},{12,21},{18,16}});
+        break;
+    case Activity::CollapseAll:
+        p.drawPolyline(QPolygonF{{6,3},{12,8},{18,3}});
+        p.drawPolyline(QPolygonF{{6,21},{12,16},{18,21}});
+        break;
+    case Activity::Source:
+        p.drawLine(5,6,19,6);p.drawLine(5,10,16,10);p.drawLine(5,14,19,14);p.drawLine(5,18,14,18);
+        break;
+    case Activity::Preview:
+        p.drawRoundedRect(QRectF(3,4,18,16),2,2);
+        p.drawEllipse(QPointF(16,9),1.5,1.5);
+        p.drawPolyline(QPolygonF{{5,17},{10,11},{14,15},{17,12},{20,16}});
+        break;
+    case Activity::Settings:
+        for (int i = 0; i < 3; i++) {
+            int y = 5 + 7 * i, x = i == 1 ? 15 : 9;
+            p.drawLine(3, y, x - 3, y);
+            p.drawLine(x + 3, y, 21, y);
+            p.drawEllipse(QPointF(x, y), 2.6, 2.6);
+        }
+        break;
+    }
+    p.end();
+    pix.setDevicePixelRatio(2);
+    return QIcon(pix);
+}

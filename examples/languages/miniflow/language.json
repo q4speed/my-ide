@@ -1,0 +1,7 @@
+{
+  "apiVersion": 1,
+  "id": "sample.miniflow",
+  "name": "MiniFlow",
+  "extensions": [".mflow"],
+  "syntax": {"kind": "textmate", "path": "miniflow.tmLanguage.json"}
+}

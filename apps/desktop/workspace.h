@@ -1,0 +1,46 @@
+#pragma once
+#include <QtCore>
+#include <memory>
+
+struct Snapshot {
+    QStringList paths;
+    QHash<QString, QByteArray> revisions;
+    QHash<QString, char> changes;
+    QString head;
+    QString error;
+};
+struct Record {
+    qint64 id;
+    QString path, kind;
+    qint64 time;
+};
+struct HistoryVersion {
+    QByteArray before, after;
+    bool available = false;
+};
+class Workspace {
+  public:
+    explicit Workspace(QString directory, QString storageDirectory = {});
+    Snapshot scan(); // Invoked serially on a worker.
+    QList<Record> history(const QString &path, qint64 beforeId = std::numeric_limits<qint64>::max()) const;
+    HistoryVersion record(qint64 id) const;
+    QByteArray original(const QString &head, const QString &path, bool &ok) const;
+    QString root;
+    std::atomic_bool captureRequested{false};
+    std::atomic_bool useSnapshot{false};
+
+  private:
+    struct Entry {
+        qint64 size, stamp;
+        QByteArray digest, bytes;
+    };
+    QHash<QString, Entry> previous;
+    bool initialized = false;
+    QHash<QString,QByteArray> sessionBaseline;
+    QString database, snapshotId;
+};
+struct Hunk {
+    int line, count;
+    QStringList old;
+};
+QList<Hunk> compareText(const QString &before, const QString &after);

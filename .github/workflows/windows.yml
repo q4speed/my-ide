@@ -1,0 +1,35 @@
+name: Windows desktop
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-qt6-base
+            mingw-w64-ucrt-x86_64-qscintilla-qt6 mingw-w64-ucrt-x86_64-sqlite3
+      - shell: msys2 {0}
+        run: |
+          set -eu
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          mkdir -p stage
+          cp "build/Sample IDE.exe" LICENSE stage/
+          cp -r examples stage/
+          windeployqt6 --release --no-translations "stage/Sample IDE.exe"
+          for target in stage/*.exe stage/platforms/*.dll stage/imageformats/*.dll; do
+            test -f "$target" || continue
+            ldd "$target" | awk '/=> \/ucrt64\/bin\// {print $3}' | while read -r dep; do cp -n "$dep" stage/; done
+          done
+      - shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging/windows/installer.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Sample-IDE-Windows-x64
+          path: dist/*.exe

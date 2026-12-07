@@ -1,0 +1,87 @@
+#include "workspace.h"
+#include <sqlite3.h>
+#include <stdexcept>
+
+namespace {
+void check(bool condition, const char *why) {
+    if (!condition)
+        throw std::runtime_error(why);
+}
+void writeFile(QString path, QByteArray content) {
+    QSaveFile f(path);
+    check(f.open(QIODevice::WriteOnly) && f.write(content) == content.size() && f.commit(), "write fixture");
+}
+void git(QString root, QStringList args) {
+    QProcess p;
+    p.setWorkingDirectory(root);
+    p.start("git", args);
+    check(p.waitForFinished() && p.exitCode() == 0, "git fixture");
+}
+} // namespace
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setApplicationName("SampleIDE.WorkspaceTest");
+    QTemporaryDir dir;
+    check(dir.isValid(), "temporary workspace");
+    QTemporaryDir plain,plainStorage;
+    writeFile(plain.filePath("existing.txt"),"before");
+    Workspace plainWorkspace(plain.path(),plainStorage.path());
+    check(plainWorkspace.scan().changes.isEmpty(),"plain initial state");
+    writeFile(plain.filePath("existing.txt"),"after edit");
+    check(plainWorkspace.scan().changes.value("existing.txt")=='M',"plain saved edit");
+    writeFile(plain.filePath("new.txt"),"new");
+    check(plainWorkspace.scan().changes.value("new.txt")=='A',"plain new file");
+    QFile::remove(plain.filePath("existing.txt"));
+    check(plainWorkspace.scan().changes.value("existing.txt")=='D',"plain deletion");
+    writeFile(plain.filePath("existing.txt"),"before");
+    check(!plainWorkspace.scan().changes.contains("existing.txt"),"plain restored");
+    const QString path = dir.filePath("example.py");
+    writeFile(path, "original\n");
+    git(dir.path(), {"init", "-q"});
+    git(dir.path(), {"add", "example.py"});
+    git(dir.path(),
+        {"-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "base"});
+    QTemporaryDir storage;
+    Workspace ws(dir.path(), storage.path());
+    auto initial = ws.scan();
+    check(!initial.head.isEmpty() && initial.changes.isEmpty(), "clean Git baseline");
+    check(ws.history({}).isEmpty(), "initial scan is not a change");
+    writeFile(path, "changed once\n");
+    auto changed = ws.scan();
+    check(changed.changes.value("example.py") == 'M', "working tree changed");
+    ws.captureRequested = true;
+    check(ws.scan().changes.isEmpty(), "captured snapshot");
+    writeFile(path, "another edit\nline two\n");
+    auto snapshot = ws.scan();
+    bool ok = false;
+    check(ws.original(snapshot.head, "example.py", ok) == "changed once\n" && ok, "snapshot original");
+    ws.useSnapshot = false;
+    check(QFile::remove(path), "delete fixture file");
+    auto deleted = ws.scan();
+    check(deleted.changes.value("example.py") == 'D' && deleted.paths.contains("example.py"),
+          "deleted file still visible");
+    auto log = ws.history("example.py");
+    check(log.size() == 3, "three separate events");
+    auto v = ws.record(log[1].id);
+    check(v.available && v.before == "changed once\n" && v.after == "another edit\nline two\n",
+          "frozen history pair");
+    check(ws.original(initial.head, "example.py", ok) == "original\n" && ok, "Git original");
+    auto hunks = compareText("removed\nkeep\nlast\n", "keep\n");
+    check(hunks.size() == 2 && hunks[0].line == 0 && hunks[1].line == 1, "boundary deletions");
+    const auto dbName = storage.path() + "/" +
+                        QCryptographicHash::hash(ws.root.toUtf8(), QCryptographicHash::Sha256).toHex() +
+                        ".db";
+    sqlite3 *db = nullptr;
+    check(sqlite3_open(dbName.toUtf8(), &db) == SQLITE_OK, "open second connection");
+    check(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr) == SQLITE_OK, "hold writer lock");
+    writeFile(dir.filePath("new.txt"), "new");
+    auto locked = ws.scan();
+    check(locked.changes.value("new.txt") == 'A' && !locked.error.isEmpty(),
+          "Git still updates with history locked");
+    sqlite3_exec(db, "ROLLBACK", nullptr, nullptr, nullptr);
+    sqlite3_exec(db, "UPDATE events SET t=0", nullptr, nullptr, nullptr);
+    check(ws.history({}).isEmpty() && !ws.record(log[0].id).available, "72 hour cutoff");
+    sqlite3_close(db);
+    QFile::remove(dbName);
+}

@@ -1,0 +1,10 @@
+{
+  "scopeName": "source.miniflow",
+  "patterns": [
+    {"name": "comment.block.miniflow", "begin": "/\\*", "end": "\\*/"},
+    {"name": "string.quoted.double.miniflow", "begin": "\"", "end": "\"", "patterns": [
+      {"name": "constant.character.escape.miniflow", "match": "\\\\."}
+    ]},
+    {"name": "keyword.control.miniflow", "match": "\\b(flow|emit|end)\\b"}
+  ]
+}

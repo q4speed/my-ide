@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#pragma once
+#include <QtWidgets>
+
+namespace theme {
+// Shared tokens for surfaces and controls. Syntax and version-status colours are independent.
+inline constexpr auto canvas = "#171c22";
+inline constexpr auto surface = "#20252c";
+inline constexpr auto raised = "#292f38";
+inline constexpr auto border = "#38414d";
+inline constexpr auto text = "#e0e5ec";
+inline constexpr auto muted = "#939eab";
+inline constexpr auto accent = "#7199cf";
+inline constexpr int radius = 5;
+inline constexpr int controlHeight = 30;
+inline constexpr int spacing = 8;
+inline constexpr int tooltipPaddingY = 1;
+inline constexpr int tooltipPaddingX = 4;
+inline constexpr int pagePadding = 24;
+
+inline QPalette palette() {
+    QPalette p;
+    p.setColor(QPalette::Window,QColor(surface));p.setColor(QPalette::WindowText,QColor(text));
+    p.setColor(QPalette::Base,QColor(canvas));p.setColor(QPalette::AlternateBase,QColor(raised));
+    p.setColor(QPalette::Text,QColor(text));p.setColor(QPalette::Button,QColor(raised));p.setColor(QPalette::ButtonText,QColor(text));
+    p.setColor(QPalette::Highlight,QColor("#365777"));p.setColor(QPalette::HighlightedText,QColor("#ffffff"));
+    p.setColor(QPalette::PlaceholderText,QColor(muted));
+    p.setColor(QPalette::Disabled,QPalette::Text,QColor("#687584"));
+    p.setColor(QPalette::Disabled,QPalette::ButtonText,QColor("#687584"));
+    return p;
+}
+inline QString stylesheet() {
+    QString css = R"(
+QDialog { background:@surface; }
+QLabel { color:@text; }
+QLabel[role="heading"] { font-weight:600; padding-bottom:8px; }
+QLabel[role="muted"] { color:@muted; }
+QLabel[role="project"] { font-weight:600; padding:0 10px 4px 10px; }
+QLineEdit, QComboBox, QSpinBox, QKeySequenceEdit {
+    background:@canvas; color:@text; border:1px solid @border;
+    border-radius:@radiuspx; min-height:@heightpx; padding:0 9px;
+    selection-background-color:#38587c; placeholder-text-color:@muted;
+}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QKeySequenceEdit:focus { border-color:@accent; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color:#687584; background:@surface; }
+QKeySequenceEdit QLineEdit { border:0; padding:0; }
+QComboBox { padding-right:28px; }
+QComboBox::drop-down { border:0; width:26px; }
+QComboBox::down-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
+QSpinBox { padding-right:24px; }
+QSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:22px; height:16px; border:0; background:transparent; }
+QSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:22px; height:16px; border:0; background:transparent; }
+QSpinBox::up-arrow { image:url(:/ui/chevron-up.png); width:12px; height:12px; }
+QSpinBox::down-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
+QComboBox QAbstractItemView { background:@raised; border:1px solid @border; padding:4px; selection-background-color:#35485f; outline:0; }
+QAbstractItemView { outline:0; }
+QAbstractItemView::item { padding-top:2px; padding-bottom:2px; }
+QAbstractItemView::item:selected { background:#30445e; }
+QAbstractItemView::item:hover:!selected { background:#252f3b; }
+QPushButton {
+    color:@text; background:@raised; border:1px solid @border; border-radius:@radiuspx;
+    min-height:@heightpx; min-width:64px; padding:0 14px;
+}
+QPushButton:hover { background:#333c48; border-color:#566475; }
+QPushButton:pressed { background:#242e3b; }
+QPushButton:focus { border-color:@accent; }
+QPushButton[primary="true"] { background:#375d8d; border-color:#5277a6; color:#f1f5fb; }
+QPushButton[primary="true"]:hover { background:#436d9f; }
+QPushButton:disabled { color:#697584; background:#252b33; border-color:#303843; }
+QToolButton { color:@muted; border:0; border-radius:4px; padding:4px 6px; background:transparent; }
+QToolButton:hover { color:@text; background:#333e4b; }
+QToolButton:checked { background:#365b92; color:#f3f6fb; }
+QToolButton:disabled { color:#56616e; }
+QToolButton:focus { border:1px solid @accent; }
+QCheckBox { spacing:8px; min-height:@heightpx; }
+QScrollBar:vertical { background:@canvas; width:10px; margin:0; }
+QScrollBar:horizontal { background:@canvas; height:10px; margin:0; }
+QScrollBar::handle:vertical { background:#404b59; min-height:28px; border:2px solid @canvas; border-radius:4px; }
+QScrollBar::handle:horizontal { background:#404b59; min-width:28px; border:2px solid @canvas; border-radius:4px; }
+QScrollBar::handle:hover { background:#667587; }
+QScrollBar::add-line, QScrollBar::sub-line { width:0; height:0; border:0; }
+QScrollBar::add-page, QScrollBar::sub-page { background:transparent; }
+QMenu { background:@surface; color:@text; border:1px solid @border; padding:5px; }
+QMenu::item { padding:6px 24px 6px 12px; border-radius:3px; }
+QMenu::item:selected { background:#354b65; }
+QMenu::item:disabled { color:#687584; }
+QMenu::separator { height:1px; background:@border; margin:5px; }
+QToolTip {
+    background:@raised; color:@text; border:1px solid @border;
+    border-radius:@radiuspx; padding:@tipYpx @tipXpx; margin:0; font-size:@tipFontpt;
+}
+QTabWidget::pane { border:0; }
+QTabBar::tab { border:0; padding:6px 9px; background:@surface; color:@muted; }
+QTabBar::tab:selected { background:@canvas; color:@text; }
+QTabBar::tab:!selected:hover { background:@raised; }
+QToolBar { spacing:6px; border:0; padding:4px; }
+QToolBar[role="activity"] { background:#1b2026; border-right:1px solid #353b43; padding:2px; }
+QToolBar[role="activity"] QToolButton { padding:7px 6px; }
+QStatusBar { background:@surface; border-top:1px solid #323943; }
+QStatusBar::item { border:0; }
+QListWidget[role="settingsNav"] { background:#1b2026; border:0; border-right:1px solid @border; padding:16px 8px; }
+QListWidget[role="settingsNav"]::item { padding:9px 12px; border-radius:4px; }
+QFrame[role="preview"] { background:@canvas; border:1px solid @border; border-radius:@radiuspx; }
+QFrame[role="preview"] QLabel { background:transparent; }
+QWidget[role="settingsFooter"] { border-top:1px solid @border; }
+)";
+    css.replace("@surface", surface).replace("@canvas", canvas).replace("@raised", raised);
+    css.replace("@border", border).replace("@text", text).replace("@muted", muted).replace("@accent", accent);
+    css.replace("@tipFont",QString::number(qBound(10,QSettings().value("appearance/fontPoints",15).toInt(),32)));
+    css.replace("@tipY",QString::number(tooltipPaddingY)).replace("@tipX",QString::number(tooltipPaddingX));
+    css.replace("@radius", QString::number(radius)).replace("@height", QString::number(controlHeight));
+    return css;
+}
+}
