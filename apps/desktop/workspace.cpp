@@ -72,6 +72,13 @@ Snapshot Workspace::scan() {
             result.error = "Git 文件列表读取失败";
             return result;
         }
+        auto ignored=pathsFromGit(runGit(root,{"ls-files","--others","--ignored","--exclude-standard","--directory","-z","--","."},code));
+        if(!code)for(auto path:ignored){
+            bool directory=path.endsWith('/');
+            if(directory)path.chop(1);
+            result.ignored.insert(path);
+            if(directory)result.directories.insert(path);
+        }
         result.head = QString::fromLatin1(runGit(root, {"rev-parse", "--verify", "HEAD"}, code)).trimmed();
         if (code)
             result.head.clear();
@@ -236,6 +243,7 @@ Snapshot Workspace::scan() {
             db.exec("DELETE FROM events WHERE t<=CAST(strftime('%s','now') AS INTEGER)-259200; COMMIT");
     if (!writable)
         result.error = "最近修改暂不可写，文件浏览仍可用";
+    result.paths.append(result.ignored.values());result.paths.removeDuplicates();result.paths.sort();
     previous = std::move(next);
     initialized = true;
     return result;
@@ -310,12 +318,14 @@ QList<Hunk> compareText(const QString &before, const QString &after) {
         {"diff", "--no-index", "--no-color", "--no-ext-diff", "--text", "-U0", "--", "old", "new"}, code);
     if (code != 1)
         return hunks;
-    static const QRegularExpression header(R"(^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@)");
+    static const QRegularExpression header(R"(^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@)");
     for (auto &line : QString::fromUtf8(patch).split('\n')) {
         auto m = header.match(line);
         if (m.hasMatch()) {
-            int count = m.captured(2).isEmpty() ? 1 : m.captured(2).toInt();
-            hunks.append({m.captured(1).toInt() - (count ? 1 : 0), count, {}});
+            int count = m.captured(4).isEmpty() ? 1 : m.captured(4).toInt();
+            int oldCount = m.captured(2).isEmpty() ? 1 : m.captured(2).toInt();
+            hunks.append({m.captured(3).toInt() - (count ? 1 : 0), count, {},
+                          m.captured(1).toInt() - (oldCount ? 1 : 0)});
         } else if (!hunks.isEmpty() && line.startsWith('-'))
             hunks.last().old << line.mid(1);
     }

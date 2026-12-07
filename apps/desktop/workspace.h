@@ -6,6 +6,16 @@ struct Snapshot {
     QStringList paths;
     QHash<QString, QByteArray> revisions;
     QHash<QString, char> changes;
+    QSet<QString> ignored, directories;
+    bool isIgnored(QString path)const {
+        while(!path.isEmpty()){
+            if(ignored.contains(path))return true;
+            auto slash=path.lastIndexOf('/');
+            if(slash<0)break;
+            path.truncate(slash);
+        }
+        return false;
+    }
     QString head;
     QString error;
 };
@@ -42,5 +52,6 @@ class Workspace {
 struct Hunk {
     int line, count;
     QStringList old;
+    int oldLine = 0;
 };
 QList<Hunk> compareText(const QString &before, const QString &after);

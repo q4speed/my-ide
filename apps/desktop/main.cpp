@@ -140,9 +140,10 @@ class Window : public QMainWindow {
         auto searchLayout=new QVBoxLayout(searchDialog);searchLayout->setContentsMargins(6,6,6,6);searchLayout->addWidget(searchPanel);
         h->addWidget(left);
         searchPanel->scope = [this] {
-            SearchScope s{ws->root, snapshot.paths, {}};
+            SearchScope s{ws->root,{},{}};
+            for(const auto& path:snapshot.paths)if(!snapshot.isIgnored(path))s.files<<path;
             for (auto e : docs.keys())
-                if (e->code->isModified())
+                if (!snapshot.isIgnored(docs[e].path)&&e->code->isModified())
                     s.drafts.insert(docs[e].path, e->code->text());
             return s;
         };
@@ -262,6 +263,10 @@ class Window : public QMainWindow {
                 open(path);
         });
 
+        connect(tree,&QTreeWidget::itemExpanded,this,[this](QTreeWidgetItem* item){
+            auto path=item->data(0,Qt::UserRole+1).toString();
+            if(snapshot.isIgnored(path)&&!item->data(0,Qt::UserRole).isValid())populateIgnored(item);
+        });
         auto breakpoint = new QShortcut(QKeySequence(Qt::Key_F9), this);
         connect(breakpoint, &QShortcut::activated, this, [this] {
             auto e = active();
@@ -518,7 +523,7 @@ class Window : public QMainWindow {
                 scan();
                 return;
             }
-            bool changed = next.paths != snapshot.paths || next.changes != snapshot.changes;
+            bool changed = next.paths != snapshot.paths || next.changes != snapshot.changes || next.ignored!=snapshot.ignored;
             auto oldHead = snapshot.head;
             auto previousRevisions = std::move(snapshot.revisions);
             snapshot = std::move(next);
@@ -611,7 +616,41 @@ class Window : public QMainWindow {
             return ok ? std::optional(bytes) : std::nullopt;
         }));
     }
+    void populateIgnored(QTreeWidgetItem* item){
+        if(item->data(0,Qt::UserRole+3).toBool())return;
+        item->setData(0,Qt::UserRole+3,true);
+        auto path=item->data(0,Qt::UserRole+1).toString();
+        auto owner=ws;auto generation=treeGeneration;
+        auto watcher=new QFutureWatcher<QFileInfoList>(this);
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,path,owner,generation]{
+            auto children=watcher->result();watcher->deleteLater();
+            if(owner!=ws||generation!=treeGeneration)return;
+            QTreeWidgetItem* target=nullptr;
+            for(QTreeWidgetItemIterator it(tree);*it;++it)
+                if((*it)->data(0,Qt::UserRole+1).toString()==path){target=*it;break;}
+            if(!target)return;
+            for(const auto& child:children){
+                auto relative=path+"/"+child.fileName();
+                bool directory=child.isDir()&&!child.isSymLink();
+                auto node=new ProjectTreeItem(target,{child.fileName()});
+                node->setIcon(0,projectIcon(child.fileName(),directory));
+                node->setData(0,Qt::UserRole+1,relative);
+                node->setForeground(0,QColor(theme::gitIgnored));
+                node->setToolTip(0,"Git 已忽略 · "+relative);
+                if(directory)node->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+                else node->setData(0,Qt::UserRole,relative);
+            }
+            target->sortChildren(0,Qt::AscendingOrder);
+            if(children.isEmpty())target->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
+        });
+        watcher->setFuture(QtConcurrent::run([owner,path]{
+            auto abs=QDir(owner->root).filePath(path);
+            if(QFileInfo(abs).isSymLink())return QFileInfoList{};
+            return QDir(abs).entryInfoList(QDir::AllEntries|QDir::NoDotAndDotDot|QDir::Hidden,QDir::DirsFirst|QDir::Name);
+        }));
+    }
     void drawTree() {
+        ++treeGeneration;
         QSet<QString> expanded;
         QString selected;
         bool initial = !tree->topLevelItemCount();
@@ -640,7 +679,7 @@ class Window : public QMainWindow {
         using ide::review::Change;
         for (auto &p : snapshot.paths) {
             char c = snapshot.changes.value(p, ' ');
-            states.setFile(p.toStdString(), c == 'A'   ? Change::added
+            if(!snapshot.isIgnored(p))states.setFile(p.toStdString(), c == 'A'   ? Change::added
                                             : c == 'D' ? Change::removed
                                             : c == ' ' ? Change::unchanged
                                                        : Change::modified);
@@ -649,7 +688,7 @@ class Window : public QMainWindow {
             QTreeWidgetItem* parent = project;
             for (int i = 0; i < parts.size(); ++i) {
                 key += (key.isEmpty() ? "" : "/") + parts[i];
-                bool file = i == parts.size() - 1;
+                bool file = i == parts.size() - 1 && !snapshot.directories.contains(key);
                 auto item = dirs.value(key);
                 if (!item) {
                     item = new ProjectTreeItem(parent, {parts[i]});
@@ -660,7 +699,8 @@ class Window : public QMainWindow {
                         item->setForeground(0, statusColor(c == 'A' || c == 'D' || c == ' ' ? c : 'M'));
                     } else {
                         dirs.insert(key, item);
-                        item->setExpanded(expanded.contains(key) || (initial && i == 0));
+                        if(snapshot.isIgnored(key))item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+                        item->setExpanded(expanded.contains(key) || (initial && i == 0 && !snapshot.isIgnored(key)));
                     }
                     if (key == selected)
                         tree->setCurrentItem(item);
@@ -690,11 +730,16 @@ class Window : public QMainWindow {
         using ide::review::Change;
         ide::review::ChangeTree states;
         for(const auto& path:snapshot.paths){
+            if(snapshot.isIgnored(path))continue;
             auto c=status(path);
             states.setFile(path.toStdString(),c=='A'?Change::added:c=='D'?Change::removed:c==' '?Change::unchanged:Change::modified);
         }
         for(QTreeWidgetItemIterator it(tree);*it;++it){
             auto item=*it;auto path=item->data(0,Qt::UserRole+1).toString();
+            if(snapshot.isIgnored(path)){
+                item->setForeground(0,QColor(theme::gitIgnored));
+                item->setToolTip(0,"Git 已忽略 · "+path);continue;
+            }
             char c=' ';
             if(item->data(0,Qt::UserRole).isValid())c=status(path);
             else{
@@ -757,7 +802,8 @@ class Window : public QMainWindow {
             d.disk = bytes;
             d.deleted = false;
             d.existed = true;
-            if(bytes.size()<=1024*1024)pendingSavedColors[d.path]=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
+            if(snapshot.isIgnored(d.path))pendingSavedColors.remove(d.path);
+            else if(bytes.size()<=1024*1024)pendingSavedColors[d.path]=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
             else{QFileInfo info(path);pendingSavedColors[d.path]=QByteArray::number(info.lastModified().toMSecsSinceEpoch())+":"+QByteArray::number(info.size());}
             e->code->setModified(false);refreshTreeColors();
             QFile::remove(draftFile(ws->root, d.path));
@@ -946,6 +992,7 @@ class Window : public QMainWindow {
     QFileSystemWatcher watcher;
     QTimer wake, poll;
     bool scanning = false, welcomePending = true;
+    quint64 treeGeneration=0;
     Snapshot snapshot;
     QHash<QString,QByteArray> pendingSavedColors;
     std::shared_ptr<Workspace> ws;
@@ -987,6 +1034,18 @@ int main(int argc, char **argv) {
             }
             if(argc>4&&QString::fromLocal8Bit(argv[4])=="window")w.grab().save(QString::fromLocal8Bit(argv[3]));
             if (argc > 3 && argc <= 4) w.tabs->grab().save(QString::fromLocal8Bit(argv[3]));
+            if(argc>4&&QString::fromLocal8Bit(argv[4])=="oldcode"){
+                w.open("README.md");
+                auto editor=static_cast<Editor*>(w.tabs->currentWidget());editor->setMarkdownMode(0);
+                QTimer::singleShot(1100,&app,[&,editor]{
+                    if(!editor->hasOriginalChanges()){app.exit(6);return;}
+                    editor->navigate(1);editor->toggleOriginal();
+                    editor->navigate(1);editor->toggleOriginal();
+                    w.grab().save(QString::fromLocal8Bit(argv[3]));
+                    for(auto popup:editor->findChildren<QFrame*>())if(popup->objectName()=="changeReview"&&popup->isVisible())popup->grab().save(QString::fromLocal8Bit(argv[3])+".popup.png");
+                    app.exit(0);
+                });return;
+            }
             if(argc>4&&QString::fromLocal8Bit(argv[4])=="editcolors"){
                 w.open("src/review/ChangeTree.h");
                 auto editor=static_cast<Editor*>(w.tabs->currentWidget());

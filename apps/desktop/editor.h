@@ -1,5 +1,6 @@
 #pragma once
 #include "workspace.h"
+#include "scrollmapping.h"
 #include <Qsci/qsciscintilla.h>
 #include <QtWidgets>
 #include <optional>
@@ -7,6 +8,10 @@
 class Editor : public QWidget {
   public:
     Editor();
+    ~Editor()override;
+protected:
+    bool eventFilter(QObject* watched,QEvent* event)override;
+public:
     QsciScintilla *code;
     std::function<void(QString)> openLocal;
     std::function<void()> viewChanged;
@@ -33,15 +38,37 @@ class Editor : public QWidget {
     bool markdown=false;
     int currentMarkdownMode=2;
     void updateMarkdown();
+    enum class ScrollSource { Current, Original, Preview };
+    void requestScrollSync(ScrollSource source);
+    QTimer scrollSyncTimer;
+    std::optional<ScrollSource> pendingScrollSource;
+    bool markdownGeometryDirty=false;
+    void syncCodeScroll(bool fromCurrent);
+    void syncMarkdownScroll(bool fromSource);
+    void rebuildMarkdownGeometry();
+    bool syncingScroll=false;
+    int lastCodeRow=-1, lastOriginalRow=-1;
+    bool markdownScrollFromSource=true;
+    // Markdown validity depends only on source text, whereas diff validity also
+    // depends on the asynchronously loaded baseline.
+    quint64 contentRevision=0, diffRevision=0, markdownRevision=0;
+    ScrollMapping diffMapping, markdownMapping;
+    QVector<QPair<int,int>> markdownBlocks;
     void highlight(const QString &path);
+    void configureSyntax(QsciScintilla* target,const QString& path,bool original);
+    void configureOriginalStyles();
+    void configureChangeMarkers();
+    QByteArray originalStyles(const Hunk& h)const;
     void schedule();
     void paintHunks();
     QsciScintilla *leftCode;
     QWidget* findBar;QLineEdit* findInput;
-    QToolButton *first;
-    QPlainTextEdit *firstOld;
+    QFrame* reviewPopup;
+    QLabel* reviewTitle;
+    QsciScintilla* originalView;
+    int popupHunk=-1;
+    void showOriginal(int index);
     QList<Hunk> hunks;
-    QSet<int> expanded;
     std::optional<QString> baseline;
     quint64 revision = 0;
     QTimer debounce;

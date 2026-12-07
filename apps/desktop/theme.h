@@ -11,6 +11,17 @@ inline constexpr auto border = "#38414d";
 inline constexpr auto text = "#e0e5ec";
 inline constexpr auto muted = "#939eab";
 inline constexpr auto accent = "#7199cf";
+inline constexpr auto gitIgnored = "#caa171";
+inline constexpr auto diffModified = "#719fe4";
+inline constexpr auto diffAdded = "#73ba87";
+inline constexpr auto diffRemoved = "#92989f";
+inline constexpr auto diffModifiedBackground = "#263d54";
+inline constexpr auto diffAddedBackground = "#253c30";
+inline constexpr auto diffRemovedBackground = "#30353b";
+inline constexpr int diffMarkerWidth = 6;
+inline constexpr int diffBarWidth = 4;
+inline constexpr int diffBarRadius = 2;
+inline constexpr int diffBarInset = 2;
 inline constexpr int radius = 5;
 inline constexpr int controlHeight = 30;
 inline constexpr int spacing = 8;
@@ -32,6 +43,7 @@ inline QPalette palette() {
 inline QString stylesheet() {
     QString css = R"(
 QDialog { background:@surface; }
+QFrame[role="changeReview"]{background:@surface;border:1px solid @border;border-radius:5px;}
 QLabel { color:@text; }
 QLabel[role="heading"] { font-weight:600; padding-bottom:8px; }
 QLabel[role="muted"] { color:@muted; }
