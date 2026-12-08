@@ -100,6 +100,21 @@ protected:
         QTreeWidget::scrollContentsBy(dx,dy);positionActions();
     }
 public:
+    void expandContents(){
+        auto serial=property("expandSerial").toULongLong()+1;setProperty("expandSerial",serial);
+        auto pending=std::make_shared<QList<QPersistentModelIndex>>();
+        for(int i=0;i<topLevelItemCount();++i)pending->append(indexFromItem(topLevelItem(i)));
+        auto timer=new QTimer(this);timer->setInterval(0);
+        connect(timer,&QTimer::timeout,this,[this,timer,pending,serial]{
+            if(property("expandSerial").toULongLong()!=serial){timer->deleteLater();return;}
+            QElapsedTimer budget;budget.start();
+            while(!pending->isEmpty()&&budget.elapsed()<6){auto index=pending->takeLast();if(!index.isValid())continue;auto item=itemFromIndex(index);if(!item||item->data(0,Qt::UserRole).isValid())continue;
+                item->setExpanded(true);
+                for(int n=0;n<item->childCount();++n)if(!item->child(n)->data(0,Qt::UserRole).isValid())pending->append(indexFromItem(item->child(n)));
+            }
+            if(pending->isEmpty())timer->deleteLater();
+        });timer->start();
+    }
     ProjectTree(){
         setItemDelegate(new RootDelegate(this));
         rootActions=new QWidget(viewport());
@@ -112,7 +127,7 @@ public:
             auto label=expand?QString("展开全部"):QString("收起全部");
             button->setToolTip(label);button->setAccessibleName(label);
             row->addWidget(button);
-            connect(button,&QToolButton::clicked,this,[this,expand]{if(expand)expandAll();else collapseAll();});
+            connect(button,&QToolButton::clicked,this,[this,expand]{if(expand)expandContents();else{setProperty("expandSerial",property("expandSerial").toULongLong()+1);collapseAll();}});
         }
         rootActions->hide();
     }

@@ -1,26 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "debugsession.h"
+#include "processsupervisor.h"
+DebugSession::DebugSession(QObject* parent):QObject(parent),process(processes::create(this)){}
+bool DebugSession::running()const{return processes::active(process);}
 
 void DebugSession::start(QString adapter, QStringList arguments, QString root, QString program,
                          QString adapterId) {
-    process.setWorkingDirectory(root);
-    connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
-        buffer += process.readAllStandardOutput();
+    process->setWorkingDirectory(root);
+    connect(process, &QProcess::readyReadStandardOutput, this, [this] {
+        buffer += process->readAllStandardOutput();
         drain();
     });
-    connect(&process, &QProcess::readyReadStandardError, this, [this] {
+    connect(process, &QProcess::readyReadStandardError, this, [this] {
         if (output)
-            output(QString::fromUtf8(process.readAllStandardError()));
+            output(QString::fromUtf8(process->readAllStandardError()));
     });
-    connect(&process, &QProcess::errorOccurred, this, [this](auto) {
+    connect(process, &QProcess::errorOccurred, this, [this](auto) {
         if (output)
-            output(process.errorString());
+            output(process->errorString());
     });
-    connect(&process, &QProcess::finished, this, [this] {
+    connect(process, &QProcess::finished, this, [this] {
         if (ended)
             ended();
     });
-    connect(&process, &QProcess::started, this, [=, this] {
+    connect(process, &QProcess::started, this, [=, this] {
         request("initialize",
                 {{"adapterID", adapterId},
                  {"clientID", "sample-ide"},
@@ -37,10 +40,10 @@ void DebugSession::start(QString adapter, QStringList arguments, QString root, Q
                     request("launch", launch);
                 });
     });
-    process.start(adapter, arguments);
+    process->start(adapter, arguments);
 }
 void DebugSession::request(const QString &command, QJsonObject args, Reply reply) {
-    if (process.state() != QProcess::Running)
+    if (process->state() != QProcess::Running)
         return;
     int id = ++sequence;
     if (reply)
@@ -49,14 +52,14 @@ void DebugSession::request(const QString &command, QJsonObject args, Reply reply
         QJsonDocument(
             QJsonObject{{"seq", id}, {"type", "request"}, {"command", command}, {"arguments", args}})
             .toJson(QJsonDocument::Compact);
-    process.write("Content-Length: " + QByteArray::number(payload.size()) + "\r\n\r\n" + payload);
+    process->write("Content-Length: " + QByteArray::number(payload.size()) + "\r\n\r\n" + payload);
 }
 void DebugSession::drain() {
     while (true) {
         auto end = buffer.indexOf("\r\n\r\n");
         if (end < 0) {
             if (buffer.size() > 8192)
-                process.kill();
+                process->kill();
             return;
         }
         static QRegularExpression length("(?im)^Content-Length:\\s*(\\d+)\\s*$");
@@ -64,7 +67,7 @@ void DebugSession::drain() {
         bool ok = false;
         int size = m.captured(1).toInt(&ok);
         if (!ok || size < 0 || size > 16 * 1024 * 1024) {
-            process.kill();
+            process->kill();
             return;
         }
         if (buffer.size() < end + 4 + size)
@@ -111,7 +114,7 @@ void DebugSession::dispatch(QJsonObject packet) {
                         location(path, line);
                 });
     } else if (event == "terminated") {
-        request("disconnect", {{"terminateDebuggee", false}}, [this](auto) { process.closeWriteChannel(); });
+        request("disconnect", {{"terminateDebuggee", false}}, [this](auto) { process->closeWriteChannel(); });
     }
 }
 void DebugSession::sendBreakpoints(const QString &path) {
@@ -138,8 +141,5 @@ void DebugSession::evaluate(const QString &expression) {
 }
 void DebugSession::stop() {
     request("disconnect", {{"terminateDebuggee", true}});
-    QTimer::singleShot(1200, this, [this] {
-        if (process.state() != QProcess::NotRunning)
-            process.kill();
-    });
+    processes::stop(process,1200,false);
 }

@@ -1,5 +1,7 @@
 #include "console.h"
+#include "gitlogpanel.h"
 #include "appearance.h"
+#include "processsupervisor.h"
 #ifdef Q_OS_UNIX
 #include <signal.h>
 #include <unistd.h>
@@ -27,7 +29,7 @@ Console::Console(QWidget *parent) : QWidget(parent) {
         if (auto d = debuggers.take(page))
             d->stop();
         auto p = sessions.value(page);
-        if (p && p->state() != QProcess::NotRunning) {
+        if (p && processes::active(p)) {
             stopProcess(p);
             return;
         }
@@ -69,21 +71,21 @@ void Console::launch(const QString &root, const QString &title, const QString &p
     auto input = new QLineEdit;
     input->setPlaceholderText("输入命令或程序输入，回车发送");
     layout->addWidget(input);
-    auto p = new QProcess(page);
+    auto p = processes::create(page);
     sessions[page] = p;
     p->setWorkingDirectory(root);
     p->setProcessChannelMode(QProcess::MergedChannels);
-#ifdef Q_OS_UNIX
-    p->setChildProcessModifier([] { ::setsid(); });
-#endif
     auto buffer = std::make_shared<QByteArray>();
-    auto flush = [log, buffer] {
+    auto decoder=std::make_shared<QStringDecoder>(QStringDecoder::Utf8);
+    auto flush = [log, buffer,decoder] {
         if (buffer->isEmpty())
             return;
         bool tail = log->verticalScrollBar()->value() >= log->verticalScrollBar()->maximum() - 2;
         QTextCursor c(log->document());
         c.movePosition(QTextCursor::End);
-        c.insertText(QString::fromLocal8Bit(*buffer));
+        c.insertText(QString((*decoder)(*buffer)));
+        constexpr int maximumCharacters=2*1024*1024;
+        if(log->document()->characterCount()>maximumCharacters){QTextCursor trim(log->document());trim.setPosition(0);trim.setPosition(log->document()->characterCount()-maximumCharacters,QTextCursor::KeepAnchor);trim.removeSelectedText();trim.insertText("[较早输出已截断]\n");}
         buffer->clear();
         if (tail)
             log->verticalScrollBar()->setValue(log->verticalScrollBar()->maximum());
@@ -204,22 +206,8 @@ void Console::debug(const QString &root, const QString &file) {
     d->start(adapter, python ? QStringList{"-m", "debugpy.adapter"} : QStringList{}, root, program,
              python ? "python" : "lldb");
 }
-void Console::stopProcess(QProcess *p) {
-    if (!p || p->state() == QProcess::NotRunning)
-        return;
-#ifdef Q_OS_UNIX
-    auto pid = p->processId();
-    if (pid > 1)
-        ::kill(-pid, SIGTERM);
-    QTimer::singleShot(900, p, [pid, p] {
-        if (p->state() != QProcess::NotRunning && pid == p->processId() && pid > 1)
-            ::kill(-pid, SIGKILL);
-    });
-#else
-    QProcess::startDetached("taskkill", {"/PID", QString::number(p->processId()), "/T", "/F"});
-#endif
-    p->terminate();
-}
+void Console::stopProcess(QProcess* process){processes::stop(process);}
+bool Console::hasRunningSessions()const{for(auto process:sessions)if(processes::active(process))return true;for(auto debug:debuggers)if(debug->running())return true;return false;}
 void Console::toggleBreakpoint(const QString &path, int line) {
     auto &lines = breakpoints[path];
     if (!lines.removeOne(line))
@@ -231,7 +219,7 @@ bool Console::canStop() const {
     auto page = tabs->currentWidget();
     auto p = sessions.value(page);
     auto d = debuggers.value(page);
-    return (p && p->state() != QProcess::NotRunning) || (d && d->running());
+    return (p && processes::active(p)) || (d && d->running());
 }
 void Console::stop() {
     if (auto d = debuggers.value(tabs->currentWidget()))
@@ -244,3 +232,11 @@ void Console::stopAll() {
     for (auto p : sessions)
         stopProcess(p);
 }
+
+void Console::showGitLog(const QString& root,const QString& path){
+    GitLogPanel* panel=nullptr;for(int i=0;i<tabs->count();++i)if((panel=dynamic_cast<GitLogPanel*>(tabs->widget(i))))break;
+    if(!panel){panel=new GitLogPanel(root,path,tabs);panel->openFile=[this](QString path){if(openLocation)openLocation(path,0);};tabs->addTab(panel,"Git · Log");}else panel->setPath(path);tabs->setCurrentWidget(panel);show();
+    if(auto splitter=qobject_cast<QSplitter*>(parentWidget())){auto sizes=splitter->sizes();if(sizes.size()==2&&sizes[1]<300){int total=sizes[0]+sizes[1];splitter->setSizes({qMax(180,total-340),340});}}
+}
+
+void Console::refreshGitLog(){for(int i=0;i<tabs->count();++i)if(auto panel=dynamic_cast<GitLogPanel*>(tabs->widget(i)))panel->refresh();}

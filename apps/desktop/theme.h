@@ -41,7 +41,7 @@ inline QPalette palette() {
     return p;
 }
 inline QColor gitFileColor(char status){
-    return QColor(status=='A'?"#8fd0a1":status=='D'?"#f18c90":status=='M'?"#80baff":"#e5e9ef");
+    return QColor(status=='?'?"#d99086":status=='A'?"#8fd0a1":status=='D'?"#f18c90":status=='M'?"#80baff":"#e5e9ef");
 }
 inline QString stylesheet() {
     QString css = R"(
@@ -115,6 +115,9 @@ QTabWidget::pane { border:0; }
 QTabBar::tab { border:0; padding:6px 9px; background:@surface; color:@muted; }
 QTabBar::tab:selected { background:@canvas; color:@text; }
 QTabBar::tab:!selected:hover { background:@raised; }
+QTabBar[role="projects"] { background:@surface; border-bottom:1px solid @border; }
+QTabBar[role="projects"]::tab { min-width:100px; padding:7px 12px; margin:3px 2px 0; border-radius:5px; }
+QTabBar[role="projects"]::tab:selected { background:@raised; color:@text; border-bottom:2px solid @accent; }
 QToolBar { spacing:6px; border:0; padding:4px; }
 QToolButton[role="commitPrimary"] { background:#375d8d; color:#f1f5fb; border:1px solid #5277a6; border-radius:5px; min-height:32px; padding:0 38px 0 16px; }
 QToolButton[role="commitPrimary"]:hover { background:#436d9f; }
@@ -122,7 +125,8 @@ QToolButton[role="commitPrimary"]:disabled { background:#252b33; color:#697584; 
 QToolButton[role="commitPrimary"]::menu-button { border-left:1px solid #5277a6; width:26px; }
 QToolButton[role="commitPrimary"]::menu-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
 QToolBar[role="projectHeader"] { background:@surface; border:0; border-bottom:1px solid @border; padding:3px 8px; spacing:12px; }
-QLabel[role="projectTitle"] { font-weight:600; padding:0 8px; }
+QToolButton[role="projectTitle"] { color:@text; font-weight:600; padding:3px 22px 3px 10px; }
+QToolButton[role="projectTitle"]::menu-indicator { image:url(:/ui/chevron-down.png); width:12px; height:12px; subcontrol-origin:padding; subcontrol-position:right center; right:4px; }
 QToolBar[role="activity"] { background:#1b2026; border-right:1px solid #353b43; padding:2px; }
 QToolBar[role="activity"] QToolButton { padding:7px 6px; }
 QProgressBar { border:0; background:#2a333f; border-radius:3px; }

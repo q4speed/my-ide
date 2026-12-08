@@ -1,6 +1,7 @@
 #pragma once
-#include "workspace.h"
+#include "comparison.h"
 #include "scrollmapping.h"
+#include "latesttask.h"
 #include <Qsci/qsciscintilla.h>
 #include <QtWidgets>
 #include <optional>
@@ -15,6 +16,7 @@ public:
     QsciScintilla *code;
     std::function<void(QString)> openLocal;
     std::function<void()> viewChanged;
+    std::function<void(QString)> syntaxDiagnostic;
     bool hasChanges()const{return !hunks.isEmpty();}
     bool hasOriginalChanges()const{for(const auto& h:hunks)if(!h.old.isEmpty())return true;return false;}
     bool isMarkdown()const{return markdown;}
@@ -60,6 +62,9 @@ public:
     void configureOriginalStyles();
     void configureChangeMarkers();
     QByteArray originalStyles(const Hunk& h)const;
+    struct DiffInput {QString before,after;quint64 revision;};
+    struct DiffOutput {ReviewResult result;quint64 revision;};
+    LatestTask<DiffInput,DiffOutput>* diffTask;
     void schedule();
     void paintHunks();
     QsciScintilla *leftCode;

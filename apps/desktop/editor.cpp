@@ -2,6 +2,9 @@
 #include "markdownpreview.h"
 #include "appearance.h"
 #include "editorcommands.h"
+#include "syntaxlexer.h"
+#include "languageregistry.h"
+#include <Qsci/qscilexercmake.h>
 #include <Qsci/qscilexerbash.h>
 #include <Qsci/qscilexercpp.h>
 #include <Qsci/qscilexercss.h>
@@ -19,92 +22,6 @@
 #include <QtConcurrent>
 
 namespace {
-struct Rule {
-    QString scope;
-    QRegularExpression start, end;
-    QList<Rule> children;
-};
-QList<Rule> parseRules(QJsonArray list) {
-    QList<Rule> rules;
-    for (auto v : list) {
-        auto o = v.toObject();
-        Rule r{o["name"].toString(),
-               QRegularExpression(o.contains("match") ? o["match"].toString() : o["begin"].toString()),
-               QRegularExpression(o["end"].toString()),
-               {}};
-        if (!r.start.pattern().isEmpty() && r.start.isValid() && r.end.isValid()) {
-            r.children = parseRules(o["patterns"].toArray());
-            rules << r;
-        }
-    }
-    return rules;
-}
-class GrammarLexer final : public QsciLexerCustom {
-    QList<Rule> rules;
-
-  public:
-    GrammarLexer(QJsonArray patterns, QObject *parent)
-        : QsciLexerCustom(parent), rules(parseRules(patterns)) {}
-    const char *language() const override { return "Language pack"; }
-    QString description(int style) const override {
-        return QStringList{"text", "keyword", "string", "comment", "number", "escape"}.value(style);
-    }
-    void styleText(int, int end) override {
-        if (!editor())
-            return;
-        auto data = editor()->bytes(0, end);
-        if (data.endsWith('\0'))
-            data.chop(1);
-        QString text = QString::fromUtf8(data);
-        auto style = [](QString s) {
-            return s.startsWith("keyword")   ? 1
-                   : s.startsWith("string")  ? 2
-                   : s.startsWith("comment") ? 3
-                   : s.contains("escape")    ? 5
-                   : s.contains("numeric")   ? 4
-                                             : 0;
-        };
-        QList<const Rule *> stack;
-        startStyling(0);
-        qsizetype pos = 0;
-        while (pos < text.size()) {
-            const Rule *active = stack.isEmpty() ? nullptr : stack.last();
-            const auto &candidates = active ? active->children : rules;
-            qsizetype at = text.size(), len = 0;
-            const Rule *next = nullptr;
-            bool closing = false;
-            auto consider = [&](const QRegularExpression &re, const Rule *r, bool close) {
-                auto m = re.match(text, pos);
-                if (m.hasMatch() && m.capturedLength() > 0 && m.capturedStart() < at) {
-                    at = m.capturedStart();
-                    len = m.capturedLength();
-                    next = r;
-                    closing = close;
-                }
-            };
-            if (active)
-                consider(active->end, active, true);
-            for (auto &r : candidates)
-                consider(r.start, &r, false);
-            if (at > pos)
-                setStyling(text.mid(pos, at - pos).toUtf8().size(), active ? style(active->scope) : 0);
-            if (!next)
-                break;
-            setStyling(text.mid(at, len).toUtf8().size(), style(next->scope));
-            if (closing)
-                stack.removeLast();
-            else if (!next->end.pattern().isEmpty())
-                stack << next;
-            pos = at + len;
-        }
-    }
-};
-QJsonObject readJson(QString file) {
-    QFile f(file);
-    if (!f.open(QIODevice::ReadOnly))
-        return {};
-    return QJsonDocument::fromJson(f.readAll()).object();
-}
 } // namespace
 
 Editor::Editor() {
@@ -185,6 +102,12 @@ Editor::Editor() {
     code = view;
     code->setFrameShape(QFrame::NoFrame);
     split->addWidget(code);
+    static QThreadPool comparisonPool;static bool poolReady=false;if(!poolReady){poolReady=true;comparisonPool.setMaxThreadCount(2);}
+    diffTask=new LatestTask<DiffInput,DiffOutput>(this,&comparisonPool,[](DiffInput input,processes::Cancellation cancel){return DiffOutput{compareDetailed(input.before,input.after,cancel),input.revision};});
+    diffTask->completed=[this](DiffOutput output){if(output.revision!=revision||output.result.canceled)return;
+        if(!output.result.error.isEmpty()){hunks.clear();diffRevision=0;paintHunks();if(syntaxDiagnostic)syntaxDiagnostic("diff · "+output.result.error);return;}
+        hunks=std::move(output.result.hunks);diffMapping=diffScrollMapping(hunks,leftCode->lines(),code->lines());diffRevision=revision;requestScrollSync(ScrollSource::Current);reviewPopup->hide();selected=-1;paintHunks();if(viewChanged)viewChanged();
+    };
     // UPDATEUI may run inside Scintilla's paint event. Scrolling another native
     // widget there re-enters Cocoa's backing store while it is being painted.
     // Coalesce notifications and perform all cross-pane scrolling on a later turn.
@@ -287,22 +210,15 @@ void Editor::highlight(const QString& path){
     configureSyntax(leftCode,path,true);
 }
 void Editor::configureSyntax(QsciScintilla* target,const QString& path,bool original) {
-    auto ext = QFileInfo(path).suffix().toLower();
-    auto old = target->lexer();
-    QsciLexer *lex = nullptr;
-    for (auto dir : QSettings().value("languages").toStringList()) {
-        auto pack = readJson(dir + "/language.json");
-        if (!pack["extensions"].toArray().contains("." + ext))
-            continue;
-        auto spec = pack["syntax"].toObject();
-        if (spec["kind"] == "textmate")
-            lex = new GrammarLexer(readJson(dir + "/" + spec["path"].toString())["patterns"].toArray(), target);
-        else if (spec["kind"] == "lexilla")
-            ext = spec["lexer"].toString();
-        break;
-    }
+    auto errors=languages::reload();if(!errors.isEmpty()&&syntaxDiagnostic)syntaxDiagnostic(errors.join("\n"));
+    auto definition=languages::registry().match(path);auto old=target->lexer();QsciLexer* lex=nullptr;
+    if(definition.grammar)
+            {auto grammar=definition.grammar;
+            if(!grammar->error.isEmpty()){if(syntaxDiagnostic)syntaxDiagnostic(grammar->error);return;}
+            auto lexer=new SyntaxLexer(grammar,target);lexer->applied=[this,original](QString diagnostic){if(diagnostic!=property("syntaxDiagnostic").toString()){setProperty("syntaxDiagnostic",diagnostic);if(syntaxDiagnostic&&!diagnostic.isEmpty())syntaxDiagnostic(diagnostic);}if(original&&reviewPopup->isVisible()&&popupHunk>=0&&popupHunk<hunks.size()){auto styles=originalStyles(hunks[popupHunk]);originalView->SendScintilla(QsciScintilla::SCI_STARTSTYLING,0);originalView->SendScintilla(QsciScintilla::SCI_SETSTYLINGEX,styles.size(),styles.constData());}};lex=lexer;}
     if (!lex) {
-        if (QStringList{"c", "h", "cpp", "hpp", "cc", "cxx", "go", "rs", "cpp"}.contains(ext))
+        auto ext=definition.lexer;
+        if (ext=="cpp")
             lex = new QsciLexerCPP(target);
         else if (ext == "py" || ext == "python")
             lex = new QsciLexerPython(target);
@@ -324,6 +240,8 @@ void Editor::configureSyntax(QsciScintilla* target,const QString& path,bool orig
             lex = new QsciLexerYAML(target);
         else if (ext == "xml")
             lex = new QsciLexerXML(target);
+        else if (ext == "cmake")
+            lex = new QsciLexerCMake(target);
         else if (ext == "md" || ext == "markdown")
             lex = new QsciLexerMarkdown(target);
     }
@@ -349,6 +267,7 @@ void Editor::configureSyntax(QsciScintilla* target,const QString& path,bool orig
         }
     }
     target->setLexer(lex);
+    if(lex)for(auto it=definition.keywords.cbegin();it!=definition.keywords.cend();++it){auto base=lex->keywords(it.key()+1);auto value=QByteArray(base?base:"")+" "+it.value().join(' ').toUtf8();target->SendScintilla(QsciScintilla::SCI_SETKEYWORDS,it.key(),value.constData());}
     if (old)
         old->deleteLater();
     if (!lex) {
@@ -373,7 +292,7 @@ void Editor::configureChangeMarkers(){
     }
 }
 void Editor::applyShortcuts(QWidget* commandsOwner){
-    for(auto view:{code,leftCode,originalView})editorcommands::apply(view,commandsOwner?commandsOwner:window());
+    for(auto view:{code,leftCode,originalView})editorcommands::apply(view,commandsOwner?commandsOwner:shortcuts::owner(this));
 }
 void Editor::applyFont() {
     applyShortcuts();
@@ -426,6 +345,7 @@ void Editor::clearBaseline() {
     pendingScrollSource.reset();
     leftCode->hide();
     ++revision;
+    diffTask->invalidate();
     baseline.reset();
     hunks.clear();
     reviewPopup->hide();
@@ -440,26 +360,7 @@ void Editor::setBaseline(QString text) {
     ++revision;
     debounce.start();
 }
-void Editor::schedule() {
-    if (!baseline)
-        return;
-    auto watcher = new QFutureWatcher<QList<Hunk>>(this);
-    auto rev = revision;
-    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, rev] {
-        if (rev == revision) {
-            hunks = watcher->result();
-            diffMapping = diffScrollMapping(hunks, leftCode->lines(), code->lines());
-            diffRevision = revision;
-            requestScrollSync(ScrollSource::Current);
-            reviewPopup->hide();
-            selected = -1;
-            paintHunks();
-            if(viewChanged)viewChanged();
-        }
-        watcher->deleteLater();
-    });
-    watcher->setFuture(QtConcurrent::run(compareText, *baseline, code->text()));
-}
+void Editor::schedule(){if(baseline)diffTask->submit({*baseline,code->text(),revision});}
 Editor::~Editor(){reviewPopup->removeEventFilter(this);}
 bool Editor::eventFilter(QObject* watched,QEvent* event){
     // Observe before delivery, but read the resulting position on the queued

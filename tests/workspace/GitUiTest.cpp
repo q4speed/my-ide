@@ -1,4 +1,5 @@
 #include "gitui.h"
+#include "../support/Modal.h"
 #include "shortcuts.h"
 #include <stdexcept>
 namespace {
@@ -39,7 +40,7 @@ int main(int argc, char **argv) {
     git(root, {"clone", ".", peer});
     write(root + "/include.txt");
     write(root + "/skip.txt");
-    QTimer::singleShot(0, &app, [&] {
+    whenModal("uiFont", [&] {
         auto dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
         if(argc>1)dlg->grab().save(QString::fromLocal8Bit(argv[1]));
         auto ui=dlg->findChild<QComboBox*>("uiFont");
@@ -61,7 +62,7 @@ int main(int argc, char **argv) {
         return 3;
     if(QSettings().value("appearance/uiFamily").toString().isEmpty()||QSettings().value("appearance/codeFamily").toString().isEmpty())return 4;
     if(QSettings().value("editor/lineSpacing").toDouble()!=1.6||search->shortcut()!=QKeySequence("Ctrl+Alt+F"))return 5;
-    QTimer::singleShot(0,&app,[&]{
+    whenModal("uiFont",[&]{
         auto dlg=qobject_cast<QDialog*>(QApplication::activeModalWidget());
         for(auto key:{"uiFont","codeFont"})if(dlg->findChild<QComboBox*>(key)->currentIndex()!=1)throw std::runtime_error("font not restored");
         if(dlg->findChild<QDoubleSpinBox*>("lineSpacing")->value()!=1.6

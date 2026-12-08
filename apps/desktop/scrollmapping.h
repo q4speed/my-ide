@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
-#include "workspace.h"
+#include "comparison.h"
 #include <QtGui>
 #include <algorithm>
 

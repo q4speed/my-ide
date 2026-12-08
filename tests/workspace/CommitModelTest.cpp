@@ -67,6 +67,22 @@ int main(int argc,char** argv){
             auto result=gitprocess::execute(repo.path(),args,env,input);write(repo.filePath("concurrent.txt"),"keep\n");git(repo.path(),{"add","concurrent.txt"});return result;
         });
         check(done.committed&&!done.warning.isEmpty()&&git(repo.path(),{"show",":concurrent.txt"})=="keep","concurrent index changes are retained");
+        write(repo.filePath("new[1].txt"),"planned version\n");auto racing=commitmodel::prepare(repo.path(),{"new[1].txt"},commitmodel::Source::WorkingTree);
+        auto raceChecked=commitmodel::validate(racing);QByteArray externalHead;
+        done=commitmodel::commit(raceChecked,"must not revert external commit",{},[&](const auto& args,const auto& env,const auto& input){
+            write(repo.filePath("b.txt"),"external B\n");git(repo.path(),{"add","b.txt"});git(repo.path(),{"commit","-m","external concurrent commit"});externalHead=git(repo.path(),{"rev-parse","HEAD"});return gitprocess::execute(repo.path(),args,env,input);
+        });
+        check(!done.committed&&git(repo.path(),{"rev-parse","HEAD"})==externalHead&&git(repo.path(),{"show","HEAD:b.txt"})=="external B","reference transaction rejects HEAD race without reverting other files");
+        auto changingHook=repo.filePath(".git/hooks/pre-commit");write(changingHook,"#!/bin/sh\nprintf hook > hook-added.txt\ngit add hook-added.txt\n");QFile::setPermissions(changingHook,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
+        auto hookPlan=commitmodel::prepare(repo.path(),{"new[1].txt"},commitmodel::Source::WorkingTree);externalHead=git(repo.path(),{"rev-parse","HEAD"});
+        check(!perform(hookPlan,"must review hook content").committed&&git(repo.path(),{"rev-parse","HEAD"})==externalHead,"hook cannot silently expand reviewed tree");QFile::remove(changingHook);
+        auto switchPlan=commitmodel::prepare(repo.path(),{"new[1].txt"},commitmodel::Source::WorkingTree);
+        auto startBranch=git(repo.path(),{"symbolic-ref","--short","HEAD"});auto originalOid=git(repo.path(),{"rev-parse","HEAD"});git(repo.path(),{"branch","race-target"});
+        done=commitmodel::commit(commitmodel::validate(switchPlan),"must not commit to another branch",{},[&](const auto& args,const auto& env,const auto& input){git(repo.path(),{"symbolic-ref","HEAD","refs/heads/race-target"});return gitprocess::execute(repo.path(),args,env,input);});
+        check(!done.committed&&git(repo.path(),{"rev-parse","HEAD"})==originalOid,"same-OID branch switch race is rejected before reference update");git(repo.path(),{"symbolic-ref","HEAD","refs/heads/"+QString::fromUtf8(startBranch)});
+        auto confirmed=commitmodel::prepare(repo.path(),{"new[1].txt"},commitmodel::Source::WorkingTree);
+        done=commitmodel::commit(commitmodel::validate(confirmed),"confirm reference despite later cancellation",{},[&](const auto& args,const auto& env,const auto& input){auto result=gitprocess::execute(repo.path(),args,env,input);check(!result.code,"commit fixture completes");result.code=-1;result.failure=processes::Failure::Canceled;return result;});
+        check(done.committed&&!done.warning.isEmpty(),"confirmed reference is reported even after cancellation");
         QTemporaryDir unborn;git(unborn.path(),{"init","-b","main"});git(unborn.path(),{"config","user.name","Fixture"});git(unborn.path(),{"config","user.email","fixture@example.invalid"});
         write(unborn.filePath("first.txt"),"first\n");auto first=commitmodel::prepare(unborn.path(),{"first.txt"},commitmodel::Source::WorkingTree);
         check(first->error.isEmpty()&&perform(first,"feat: first commit").committed,"unborn working-tree commit");

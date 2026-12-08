@@ -11,7 +11,7 @@ bool fetch(QWidget*,const QString& root);
 bool push(QWidget*,const QString& root);
 bool createBranch(QWidget*,const QString& root,const std::function<bool()>& beforeChange);
 bool checkout(QWidget*,const QString& root,const Branch&,const std::function<bool()>& beforeChange);
-void history(QWidget*,const QString& root,const QString& path);
+void history(QWidget*,const QString& root,const QString& path,std::function<void(QString)> openFile={});
 }
 
 class GitBranchMenu final:public QMenu {

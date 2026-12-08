@@ -129,7 +129,8 @@ int main(int argc, char** argv) {
               &&mappedLines.contains(15)&&mappedLines.contains(17),"quotes, lists, tables, images and repeated text retain ordered source anchors");
         // The real application loads Markdown, then asynchronously attaches its
         // Git baseline. That changes diff state without changing preview content.
-        QFile architecture(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().filePath("../../ARCHITECTURE.md"));
+        // Freeze the document that reproduced the original bug; product documentation may evolve.
+        QFile architecture(QFileInfo(QString::fromUtf8(__FILE__)).absoluteDir().filePath("../fixtures/scroll-architecture.md"));
         check(architecture.open(QIODevice::ReadOnly),"read real ARCHITECTURE.md fixture");
         auto architectureText=QString::fromUtf8(architecture.readAll());
         editor.load("ARCHITECTURE.md",architectureText,false);editor.setMarkdownMode(2);

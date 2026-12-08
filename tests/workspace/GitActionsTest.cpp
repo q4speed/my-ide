@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gitactions.h"
+#include "../support/Modal.h"
 #include <QTest>
 #include <stdexcept>
 
@@ -13,7 +14,7 @@ int main(int argc,char** argv){
     qputenv("GIT_CONFIG_GLOBAL",QFile::encodeName(config.filePath("gitconfig")));qputenv("GIT_CONFIG_NOSYSTEM","1");
     QTimer dismiss;
     QObject::connect(&dismiss,&QTimer::timeout,&app,[]{if(auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))box->accept();});dismiss.start(10);
-    auto input=[&](QString value){QTimer::singleShot(0,&app,[value]{auto dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());check(dialog,"expected branch input");dialog->setTextValue(value);dialog->accept();});};
+    auto input=[&](QString value){whenModal("QInputDialog",[value]{auto dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());check(dialog,"expected branch input");dialog->setTextValue(value);dialog->accept();});};
     try{
         git(work.path(),{"init","-b","main"});git(work.path(),{"config","user.name","Fixture"});git(work.path(),{"config","user.email","fixture@example.invalid"});
         auto unborn=gitui::readBranches(work.path());check(unborn.items.size()==1&&unborn.items[0].name=="main"&&unborn.items[0].current&&unborn.items[0].unborn,"unborn branch remains visible");
@@ -48,7 +49,7 @@ int main(int argc,char** argv){
         QFile local(work.filePath("literal[1].txt"));check(local.open(QIODevice::ReadOnly)&&local.readAll()=="unsaved disk change\n","checkout keeps local change");local.close();
         git(work.path(),{"restore","--","literal[1].txt"});
         git(remote.path(),{"init","--bare"});git(work.path(),{"remote","add","origin",remote.path()});
-        QTimer::singleShot(0,&app,[]{
+        whenModal("gitPush",[]{
             auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());check(dialog&&dialog->objectName()=="gitPush","push review dialog");
             for(auto button:dialog->findChild<QDialogButtonBox*>()->buttons())if(button->text()=="push"){button->click();return;}
             throw std::runtime_error("push button missing");
@@ -67,13 +68,13 @@ int main(int argc,char** argv){
         bool historySeen=false;QTimer inspect;
         QObject::connect(&inspect,&QTimer::timeout,&app,[&]{
             auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog||dialog->objectName()!="gitHistory")return;
-            auto commits=dialog->findChild<QTreeWidget*>("gitCommits");auto preview=dialog->findChild<QPlainTextEdit*>();
-            if(!commits->topLevelItemCount()||!preview->toPlainText().contains("diff --git"))return;
-            check(preview->toPlainText().contains("literal[1].txt")&&!preview->toPlainText().contains("literal1.txt"),"history preview respects literal path");
+            auto commits=dialog->findChild<QTreeWidget*>("gitCommits");auto files=dialog->findChild<QTreeWidget*>("gitLogFiles");
+            if(!commits->topLevelItemCount()||!files->topLevelItemCount())return;
+            int fileCount=0;for(QTreeWidgetItemIterator it(files);*it;++it)if((*it)->data(0,Qt::UserRole).isValid()){check((*it)->data(0,Qt::UserRole).toString()=="literal[1].txt","history respects literal path");++fileCount;}check(fileCount==1,"path scoped history lists selected file");
             historySeen=true;dialog->reject();
         });inspect.start(10);
         QTimer::singleShot(5000,&inspect,[&]{if(auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();});
-        gitui::history(nullptr,work.path(),"literal[1].txt");inspect.stop();check(historySeen,"asynchronous history preview loaded");
+        gitui::history(nullptr,work.path(),"literal[1].txt");inspect.stop();check(historySeen,"asynchronous history file list loaded");
         QTimer::singleShot(0,&app,[]{if(auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget()))dialog->reject();});
         gitui::history(nullptr,work.path(),"");QTest::qWait(50);
         GitBranchMenu menu(nullptr,{},[]{return true;},[]{});menu.setWorkspace(work.path());menu.popup(QPoint(100,100));

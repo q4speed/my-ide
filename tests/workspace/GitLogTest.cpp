@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "gitlogpanel.h"
+#include "logmodel.h"
+#include "projectwindow_p.h"
+#include "theme.h"
+#include "workspace.h"
+#include <QtTest>
+#include <stdexcept>
+void check(bool ok, const char *message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+QByteArray git(QString root, QStringList args) {
+    args.prepend("--literal-pathspecs");
+    auto r = gitprocess::execute(root, args);
+    check(!r.code, r.err.constData());
+    return r.out.trimmed();
+}
+void put(QString path, QByteArray bytes) {
+    QFile f(path);
+    check(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size(), "write");
+}
+bool await(std::function<bool()> predicate) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate() && timer.elapsed() < 5000)
+        QTest::qWait(20);
+    return predicate();
+}
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    QTemporaryDir root, storage, config;
+    qputenv("GIT_CONFIG_GLOBAL", QFile::encodeName(config.filePath("gitconfig")));
+    qputenv("GIT_CONFIG_NOSYSTEM", "1");
+    QCoreApplication::setOrganizationName("SimpleIDE.GitLogTests");
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, config.path());
+    gitui::applyStyle(app);
+    appearance::applyUiFont();
+    try {
+        git(root.path(), {"init", "-b", "main"});
+        git(root.path(), {"config", "user.name", "Fixture"});
+        git(root.path(), {"config", "user.email", "fixture@example.invalid"});
+        QDir().mkpath(root.filePath("new"));
+        put(root.filePath("new/literal[1].txt"), "first\n");
+        put(root.filePath("new/literal1.txt"), "other\n");
+        Workspace ws(root.path(), storage.path());
+        auto scan = ws.scan();
+        check(scan.untracked.contains("new/literal[1].txt") && scan.directoryChanges.value("new") == '?',
+              "unborn repository distinguishes untracked files and folders");
+        check(theme::gitFileColor('?') != theme::gitFileColor('A'), "untracked has separate colour");
+        git(root.path(), {"add", "--", "new/literal[1].txt"});
+        scan = ws.scan();
+        check(!scan.untracked.contains("new/literal[1].txt") && scan.untracked.contains("new/literal1.txt"),
+              "add turns only selected file green");
+        git(root.path(), {"commit", "-m", "first commit"});
+        auto initial = QString::fromLatin1(git(root.path(), {"rev-parse", "HEAD"}));
+        put(root.filePath("new/literal[1].txt"), "second\n");
+        git(root.path(), {"add", "--", "new/literal[1].txt"});
+        git(root.path(), {"commit", "-m", "second commit"});
+        auto second = QString::fromLatin1(git(root.path(), {"rev-parse", "HEAD"}));
+        git(root.path(), {"tag", "v1"});
+        git(root.path(), {"add", "--", "new/literal1.txt"});
+        check(!ws.scan().untracked.contains("new/literal1.txt"), "staged new file");
+        git(root.path(), {"reset", "HEAD", "--", "new/literal1.txt"});
+        check(ws.scan().untracked.contains("new/literal1.txt"), "unstaging restores untracked status");
+        auto log = gitlog::read({root.path(), {}, "new/literal[1].txt", 1});
+        check(log.error.isEmpty() && log.commits.size() == 1 && log.more && log.commits.first().oid == second,
+              "bounded log and literal path");
+        auto detail = gitlog::detail(root.path(), initial);
+        check(detail.error.isEmpty() && detail.parent.isEmpty() && detail.files.size() == 1,
+              "root commit files");
+        detail = gitlog::detail(root.path(), second);
+        check(detail.parent == initial && detail.files.first().status == 'M',
+              "commit compared with first parent");
+        auto nested = gitlog::detail(root.filePath("new"), second);
+        check(nested.files.size() == 1 && nested.files.first().path == "literal[1].txt",
+              "nested workspace uses relative paths");
+        check(gitlog::detail(root.path(), "--all").files.isEmpty(), "invalid OID refused");
+        GitLogPanel panel(root.path());
+        panel.resize(1180, 650);
+        panel.show();
+        auto commits = panel.findChild<QTreeWidget *>("gitCommits");
+        auto files = panel.findChild<QTreeWidget *>("gitLogFiles");
+        check(!panel.findChild<QPlainTextEdit *>("gitLogPatch"), "bottom diff preview removed");
+        check(await([&] { return commits->topLevelItemCount() == 2 && files->topLevelItemCount() > 0; }),
+              "panel loads changed files asynchronously");
+        QString opened;
+        int opens = 0;
+        panel.openFile = [&](QString path) {
+            opened = path;
+            ++opens;
+        };
+        QTreeWidgetItem *target = nullptr;
+        for (QTreeWidgetItemIterator it(files); *it; ++it)
+            if ((*it)->data(0, Qt::UserRole).toString() == "new/literal[1].txt")
+                target = *it;
+        check(target, "changed files tree populated");
+        auto point = files->visualItemRect(target).center();
+        QTest::mouseClick(files->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+        check(opens == 0, "single click does not open file");
+        QTest::mouseDClick(files->viewport(), Qt::LeftButton, Qt::NoModifier, point);
+        check(opens == 1 && opened == root.filePath("new/literal[1].txt"),
+              "double click opens current workspace file");
+        panel.findChild<QLineEdit *>("gitLogFilter")->setText("first");
+        check(commits->topLevelItem(0)->isHidden() && !commits->topLevelItem(1)->isHidden(),
+              "commit text filter");
+        panel.findChild<QLineEdit *>("gitLogFilter")->clear();
+        check(await([&] {
+                  return panel.findChild<QLabel *>("gitLogDetails")->text().contains("first commit");
+              }),
+              "selection after filtering loads details");
+        ProjectWindow window(root.path());
+        window.show();
+        auto colour = [&] {
+            for (QTreeWidgetItemIterator it(window.tree); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole).toString() == "new/literal1.txt")
+                    return (*it)->foreground(0).color();
+            return QColor{};
+        };
+        check(await([&] { return colour() == theme::gitFileColor('?'); }),
+              "tree shows untracked file pale red");
+        git(root.path(), {"add", "--", "new/literal1.txt"});
+        check(await([&] { return colour() == theme::gitFileColor('A'); }), "tree turns green after add");
+        git(root.path(), {"reset", "HEAD", "--", "new/literal1.txt"});
+        check(await([&] { return colour() == theme::gitFileColor('?'); }),
+              "tree returns pale red after unstage");
+        for (auto action : shortcuts::commands(&window))
+            if (action->property("commandId") == "gitHistory") {
+                action->trigger();
+                break;
+            }
+        auto embedded = window.findChild<QWidget *>("gitLogPanel");
+        check(embedded, "project log is visible");
+        auto changed = embedded->findChild<QTreeWidget *>("gitLogFiles");
+        auto fileItem = [&]() -> QTreeWidgetItem * {
+            for (QTreeWidgetItemIterator it(changed); *it; ++it)
+                if ((*it)->data(0, Qt::UserRole).toString() == "new/literal[1].txt")
+                    return *it;
+            return nullptr;
+        };
+        check(await([&] { return fileItem() != nullptr; }), "embedded changed files ready");
+        auto position = changed->visualItemRect(fileItem()).center();
+        QTest::mouseClick(changed->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+        QTest::mouseDClick(changed->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+        check(await([&] {
+                  return window.tabs->count() == 1 && window.tabs->tabToolTip(0) == "new/literal[1].txt";
+              }),
+              "double click opens editor tab through project presenter");
+        auto editor = static_cast<Editor *>(window.tabs->currentWidget());
+        editor->code->setCursorPosition(0, 3);
+        QTest::mouseDClick(changed->viewport(), Qt::LeftButton, Qt::NoModifier, position);
+        int line, column;
+        editor->code->getCursorPosition(&line, &column);
+        check(window.tabs->count() == 1 && line == 0 && column == 3,
+              "reopening keeps existing tab and cursor");
+        window.stopProject();
+        window.hide();
+        if (argc > 1)
+            panel.grab().save(QString::fromLocal8Bit(argv[1]));
+        auto ephemeral = new GitLogPanel(root.path());
+        delete ephemeral;
+        QTest::qWait(150);
+        return 0;
+    } catch (const std::exception &e) {
+        qCritical() << e.what();
+        return 1;
+    }
+}

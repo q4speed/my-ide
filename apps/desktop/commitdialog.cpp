@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gitui.h"
+#include "backgroundwait.h"
 #include "gitactions.h"
 #include "systemmessages.h"
 #include "commitmodel.h"
@@ -84,7 +85,7 @@ class CommitDialog final:public QDialog {
             item->setData(0,Qt::UserRole,file.path);item->setToolTip(0,file.path);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
             item->setIcon(0,projectIcon(file.path,false));item->setCheckState(0,selections[index].contains(file.path)?Qt::Checked:Qt::Unchecked);
             char kind=(mode()==commitmodel::Source::Index?file.index:file.work);if(kind==' ')kind=file.index;
-            item->setForeground(0,theme::gitFileColor(kind=='?'||kind=='A'?'A':kind=='D'?'D':'M'));
+            item->setForeground(0,theme::gitFileColor(kind=='?'?'?':kind=='A'?'A':kind=='D'?'D':'M'));
             if(!first||file.path==current)first=item;
         }
         files->sortItems(0,Qt::AscendingOrder);files->expandAll();
@@ -158,11 +159,19 @@ class CommitDialog final:public QDialog {
                 QMessageBox::information(this,"commit 内容已变化",checked.error);refresh();return;
             }
             bool executed=false;
-            auto result=commitmodel::commit(checked,message->toPlainText(),{amend->isChecked(),signoff->isChecked(),author->text()},[this,&executed](const auto& args,const auto& env,const auto& input){executed=true;return gitui::runOperation(this,root,"commit",args,env,input);});
+            auto text=message->toPlainText();commitmodel::Options options{amend->isChecked(),signoff->isChecked(),author->text()};
+            auto result=background::wait(this,"正在核对 commit…",[this,checked,text,options,&executed](processes::Cancellation cancel){
+                return commitmodel::commit(checked,text,options,[this,cancel,&executed](const auto& args,const auto& env,const auto& input){
+                    if(cancel->load())return gitprocess::Result{-1,{},"commit 已取消",processes::Failure::Canceled};
+                    gitprocess::Result value;
+                    QMetaObject::invokeMethod(this,[&]{executed=true;value=gitui::runOperation(this,root,"commit",args,env,input);},Qt::BlockingQueuedConnection);
+                    return value;
+                });
+            },false);
             committing=false;inputs->setEnabled(true);refreshButton->setEnabled(true);
             if(!result.committed){if(!executed)systemmessages::center().publish("Git","commit · 未完成",systemmessages::State::Error,result.error,root);status->setText(result.error.isEmpty()?"commit 未完成":result.error);schedule();return;}
             if(!result.warning.isEmpty()){systemmessages::center().publish("Git","commit · 请核对 index",systemmessages::State::Warning,result.warning,root);QMessageBox::information(this,"commit",result.warning);}
-            pushRequested=pushAfter;committed=true;accept();
+            pushRequested=pushAfter&&result.warning.isEmpty();committed=true;accept();
         });
         watcher->setFuture(QtConcurrent::run(commitmodel::validate,snapshot));
     }

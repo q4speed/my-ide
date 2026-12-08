@@ -1,4 +1,5 @@
 #include "workspace.h"
+#include "comparison.h"
 #include <sqlite3.h>
 #include <stdexcept>
 
