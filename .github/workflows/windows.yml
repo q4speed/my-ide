@@ -1,5 +1,7 @@
 name: Windows desktop
-on: [push, pull_request, workflow_dispatch]
+# Build a Windows installer only when explicitly requested from GitHub Actions.
+on:
+  workflow_dispatch:
 jobs:
   package:
     runs-on: windows-latest

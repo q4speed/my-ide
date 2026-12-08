@@ -2,6 +2,7 @@
 #include "gitactions.h"
 #include "appearance.h"
 #include "theme.h"
+#include "systemmessages.h"
 #include <QtConcurrent>
 namespace {
 using gitprocess::execute;
@@ -61,7 +62,7 @@ bool gitui::push(QWidget* parent,const QString& root){
     auto head=execute(root,{"rev-parse","--verify","HEAD"});
     if(branch.isEmpty()||head.code){QMessageBox::information(parent,"push","请先切换到有提交的本地分支。");return false;}
     auto names=execute(root,{"remote"}).text().split('\n',Qt::SkipEmptyParts);
-    if(names.isEmpty()){QMessageBox::information(parent,"push","当前仓库没有配置远程地址，可在终端使用 git remote add 添加。");return false;}
+    if(names.isEmpty()){systemmessages::center().publish("Git","push · 无远程地址",systemmessages::State::Warning,"当前仓库没有配置 remote，push 未执行。",root);QMessageBox::information(parent,"push","当前仓库没有配置远程地址，可在终端使用 git remote add 添加。");return false;}
     QDialog dialog(parent);dialog.setWindowTitle("push");dialog.setObjectName("gitPush");dialog.resize(520,240);
     QFormLayout layout(&dialog);layout.setContentsMargins(24,24,24,24);layout.setSpacing(14);
     QComboBox remotes;remotes.setObjectName("gitPushRemote");remotes.addItems(names);layout.addRow("远程仓库",&remotes);

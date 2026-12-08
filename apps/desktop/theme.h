@@ -125,6 +125,9 @@ QToolBar[role="projectHeader"] { background:@surface; border:0; border-bottom:1p
 QLabel[role="projectTitle"] { font-weight:600; padding:0 8px; }
 QToolBar[role="activity"] { background:#1b2026; border-right:1px solid #353b43; padding:2px; }
 QToolBar[role="activity"] QToolButton { padding:7px 6px; }
+QProgressBar { border:0; background:#2a333f; border-radius:3px; }
+QProgressBar::chunk { background:#5b85bc; border-radius:3px; }
+QDockWidget::title { background:@surface; padding:6px 10px; border-bottom:1px solid @border; }
 QStatusBar { background:@surface; border-top:1px solid #323943; }
 QStatusBar::item { border:0; }
 QListWidget[role="settingsNav"] { background:#1b2026; border:0; border-right:1px solid @border; padding:16px 8px; }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gitui.h"
 #include "gitactions.h"
+#include "systemmessages.h"
 #include "commitmodel.h"
 #include "commitmessage.h"
 #include "editor.h"
@@ -153,12 +154,14 @@ class CommitDialog final:public QDialog {
             auto checked=watcher->result();watcher->deleteLater();
             if(!checked.error.isEmpty()){
                 committing=false;inputs->setEnabled(true);refreshButton->setEnabled(true);status->setText(checked.error);
+                systemmessages::center().publish("Git","commit · 内容已变化",systemmessages::State::Warning,checked.error,root);
                 QMessageBox::information(this,"commit 内容已变化",checked.error);refresh();return;
             }
-            auto result=commitmodel::commit(checked,message->toPlainText(),{amend->isChecked(),signoff->isChecked(),author->text()},[this](const auto& args,const auto& env,const auto& input){return gitui::runOperation(this,root,"commit",args,env,input);});
+            bool executed=false;
+            auto result=commitmodel::commit(checked,message->toPlainText(),{amend->isChecked(),signoff->isChecked(),author->text()},[this,&executed](const auto& args,const auto& env,const auto& input){executed=true;return gitui::runOperation(this,root,"commit",args,env,input);});
             committing=false;inputs->setEnabled(true);refreshButton->setEnabled(true);
-            if(!result.committed){status->setText(result.error.isEmpty()?"commit 未完成":result.error);schedule();return;}
-            if(!result.warning.isEmpty())QMessageBox::information(this,"commit",result.warning);
+            if(!result.committed){if(!executed)systemmessages::center().publish("Git","commit · 未完成",systemmessages::State::Error,result.error,root);status->setText(result.error.isEmpty()?"commit 未完成":result.error);schedule();return;}
+            if(!result.warning.isEmpty()){systemmessages::center().publish("Git","commit · 请核对 index",systemmessages::State::Warning,result.warning,root);QMessageBox::information(this,"commit",result.warning);}
             pushRequested=pushAfter;committed=true;accept();
         });
         watcher->setFuture(QtConcurrent::run(commitmodel::validate,snapshot));

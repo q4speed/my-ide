@@ -6,6 +6,7 @@
 #include "editorcommands.h"
 #include "editortabs.h"
 #include "gitui.h"
+#include "systemmessages.h"
 #include "gitactions.h"
 #include "review/ChangeTree.h"
 #include "searchpanel.h"
@@ -258,6 +259,7 @@ class Window : public QMainWindow {
         statusBar()->setSizeGripEnabled(false);
         statusBar()->setContentsMargins(0,0,0,0);
         statusBar()->addPermanentWidget(mode);
+        shortcuts::bind(systemmessages::install(this),"systemMessages","视图");
         markdownActions=new QWidget(context);auto markdownRow=new QHBoxLayout(markdownActions);
         markdownRow->setContentsMargins(0,0,0,0);markdownRow->setSpacing(2);
         markdownModeGroup=new QButtonGroup(this);
@@ -507,7 +509,7 @@ class Window : public QMainWindow {
         } else {
             QFile f(abs);
             if (!f.open(QIODevice::ReadOnly)) {
-                message(f.errorString());
+                message(f.errorString(),systemmessages::State::Error);
                 return;
             }
             data = f.readAll();
@@ -559,7 +561,7 @@ class Window : public QMainWindow {
         connect(timer, &QTimer::timeout, e, [this, e, backup] {
             if (docs.contains(e) && e->code->isModified() &&
                 !storeDraft(backup, {docs[e].disk, e->code->text()}))
-                message("草稿恢复副本写入失败");
+                message("草稿恢复副本写入失败",systemmessages::State::Error);
         });
         if (auto draft = restoreDraft(backup); draft && !deleted) {
             auto reply = QMessageBox::question(this, "恢复编辑", "恢复上次未保存的草稿？",
@@ -629,7 +631,7 @@ class Window : public QMainWindow {
         }
     }
     Editor *active() const { return static_cast<Editor *>(tabs->currentWidget()); }
-    void message(QString s) { statusBar()->showMessage(s, 6000); }
+    void message(QString s,systemmessages::State state=systemmessages::State::Info) { systemmessages::center().publish("工作区",s,state,{},ws?ws->root:QString{}); }
     void updateMode() {
         if (!ws)
             return;
@@ -708,7 +710,7 @@ class Window : public QMainWindow {
             if (changed || tree->topLevelItemCount()==0)
                 drawTree();
             if (!snapshot.error.isEmpty())
-                message(snapshot.error);
+                message(snapshot.error,systemmessages::State::Error);
             for (auto e : docs.keys()) {
                 auto &d = docs[e];
                 if (previousRevisions.value(d.path) == snapshot.revisions.value(d.path) &&
@@ -939,7 +941,7 @@ class Window : public QMainWindow {
         QByteArray current;
         if (exists) {
             if (!f.open(QIODevice::ReadOnly)) {
-                message(f.errorString());
+                message(f.errorString(),systemmessages::State::Error);
                 return false;
             }
             current = f.readAll();
@@ -975,6 +977,7 @@ class Window : public QMainWindow {
             bytes.prepend("\xef\xbb\xbf");
         QSaveFile dest(path);
         if (!dest.open(QIODevice::WriteOnly) || dest.write(bytes) != bytes.size() || !dest.commit()) {
+            systemmessages::center().publish("文件", "保存失败",systemmessages::State::Error,d.path+"\n"+dest.errorString(),ws->root);
             QMessageBox::warning(this, "保存失败", dest.errorString());
             return false;
         }
@@ -991,7 +994,7 @@ class Window : public QMainWindow {
             message("草稿副本已保存");
             return false;
         }
-        message("已保存 " + d.path);
+        message("已保存 " + d.path,systemmessages::State::Success);
         scan();
         return true;
     }
