@@ -114,8 +114,9 @@ void SearchPanel::focusSearch() {
     input->setFocus();
     input->selectAll();
 }
-void SearchPanel::setFolder(QString path){
+void SearchPanel::setFolder(QString path,bool selectDirectory){
     currentFolder=std::move(path);
+    if(selectDirectory)range->setCurrentIndex(1);
     if(range->currentIndex()==1)folder->setText(currentFolder);
     range->setItemData(1,currentFolder.isEmpty()?"项目根目录":currentFolder,Qt::ToolTipRole);
 }

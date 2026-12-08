@@ -19,7 +19,7 @@ class SearchPanel final : public QWidget {
   public:
     SearchPanel();
     void focusSearch();
-    void setFolder(QString path);
+    void setFolder(QString path,bool selectDirectory=false);
     void reset();
     std::function<SearchScope()> scope;
     std::function<void(QString, int, int, QString)> jump;

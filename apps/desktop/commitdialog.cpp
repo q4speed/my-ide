@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "gitui.h"
+#include "gitactions.h"
+#include "commitmodel.h"
+#include "commitmessage.h"
+#include "editor.h"
+#include "appearance.h"
+#include "activityicons.h"
+#include "treeappearance.h"
+#include <QtConcurrent>
+namespace {
+QString messageComposer(QWidget* parent,const QString& root,const QStringList& paths){
+    QDialog dialog(parent);dialog.setObjectName("commitMessageBuilder");dialog.setWindowTitle("Commit Message");dialog.resize(760,650);
+    QVBoxLayout layout(&dialog);layout.setContentsMargins(24,24,24,24);layout.setSpacing(14);
+    QFormLayout form;form.setHorizontalSpacing(18);form.setVerticalSpacing(12);layout.addLayout(&form);
+    QComboBox type;type.setObjectName("commitType");
+    for(auto pair:{qMakePair("feat","A new feature"),qMakePair("fix","A bug fix"),qMakePair("docs","Documentation"),qMakePair("style","Formatting"),qMakePair("refactor","Code refactoring"),qMakePair("perf","Performance"),qMakePair("test","Tests"),qMakePair("build","Build system / dependencies"),qMakePair("ci","Continuous integration"),qMakePair("chore","Maintenance"),qMakePair("revert","Revert a change")})
+        type.addItem(QString(pair.first)+" — "+pair.second,pair.first);
+    form.addRow("Type",&type);
+    QComboBox scope;scope.setObjectName("commitScope");scope.setEditable(true);scope.addItem("");
+    auto key="commit/scopes/"+QString::fromLatin1(QCryptographicHash::hash(root.toUtf8(),QCryptographicHash::Sha256).toHex());
+    QStringList scopes=QSettings().value(key).toStringList();
+    for(const auto& path:paths){auto folder=QFileInfo(path).path();if(folder!="."){scopes<<folder.section('/',0,0)<<folder.section('/',-1);}}
+    scopes.removeDuplicates();scopes.removeAll(QString{});scopes.sort();scope.addItems(scopes);form.addRow("Scope",&scope);
+    QLineEdit summary;summary.setObjectName("commitSummary");summary.setPlaceholderText("必填：简短描述本次修改");form.addRow("Summary",&summary);
+    QPlainTextEdit body;body.setObjectName("commitBody");body.setMaximumHeight(95);form.addRow("Body",&body);
+    QPlainTextEdit breaking;breaking.setObjectName("commitBreaking");breaking.setMaximumHeight(65);breaking.setPlaceholderText("可选：不兼容变更，生成 ! 与 BREAKING CHANGE footer");form.addRow("Breaking changes",&breaking);
+    QLineEdit issues;issues.setObjectName("commitIssues");issues.setPlaceholderText("可选，例如 123, #456");form.addRow("Closed issues",&issues);
+    QLabel label("Preview");layout.addWidget(&label);
+    QPlainTextEdit preview;preview.setObjectName("commitMessagePreview");preview.setReadOnly(true);preview.setFont(appearance::codeFont());layout.addWidget(&preview,1);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);buttons.button(QDialogButtonBox::Cancel)->setText("Cancel");
+    auto ok=buttons.button(QDialogButtonBox::Ok);ok->setText("OK");ok->setProperty("primary",true);layout.addWidget(&buttons);
+    auto generated=[&]{return commitmessage::format({type.currentData().toString(),scope.currentText(),summary.text(),body.toPlainText(),breaking.toPlainText(),issues.text()});};
+    auto update=[&]{auto value=generated();preview.setPlainText(value);ok->setEnabled(!value.isEmpty()&&!scope.currentText().contains(QRegularExpression("[()\\r\\n]")));};
+    for(auto input:{&summary,&issues})QObject::connect(input,&QLineEdit::textChanged,&dialog,update);
+    for(auto input:{&body,&breaking})QObject::connect(input,&QPlainTextEdit::textChanged,&dialog,update);
+    QObject::connect(&type,&QComboBox::currentIndexChanged,&dialog,update);QObject::connect(&scope,&QComboBox::currentTextChanged,&dialog,update);update();
+    QObject::connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);QObject::connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return {};
+    auto used=scope.currentText().trimmed();if(!used.isEmpty()){scopes.removeAll(used);scopes.prepend(used);while(scopes.size()>30)scopes.removeLast();QSettings().setValue(key,scopes);}
+    return generated();
+}
+
+class CommitDialog final:public QDialog {
+    QString root;QWidget* owner;
+    commitmodel::State state;
+    QTreeWidget* files;QComboBox* source;QPlainTextEdit* message;
+    QLineEdit* author;QCheckBox *amend,*signoff;
+    QLabel *branch,*status,*diffTitle,*previewNotice;Editor* comparison;
+    QToolButton *submit,*refreshButton;QWidget *inputs,*optionsPane;
+    QTimer debounce;
+    bool updating=false,preparing=false,rebuild=false,refreshing=false,committing=false;
+    bool previewing=false,previewAgain=false;
+    int shownSource=0;
+    quint64 revision=0,planRevision=0,previewRevision=0;
+    QMap<int,QSet<QString>> selections;
+    QSet<int> initialized;
+    commitmodel::PlanPtr plan;
+    QStringList selectedPaths()const{
+        QStringList result;for(QTreeWidgetItemIterator it(files);*it;++it)if((*it)->data(0,Qt::UserRole).isValid()&&(*it)->checkState(0)==Qt::Checked)result<<(*it)->data(0,Qt::UserRole).toString();
+        result.sort();return result;
+    }
+    commitmodel::Source mode()const{return commitmodel::Source(source->currentData().toInt());}
+    void enabled(){source->setEnabled(!committing&&!refreshing);optionsPane->setEnabled(!committing&&!refreshing);submit->setEnabled(!committing&&!refreshing&&!preparing&&plan&&planRevision==revision&&plan->error.isEmpty()&&!message->toPlainText().trimmed().isEmpty()&&(plan->hasChanges||amend->isChecked()||!plan->operation.isEmpty()));}
+    void schedule(){if(updating||committing)return;++revision;++previewRevision;plan.reset();comparison->hide();previewNotice->setText("正在准备 diff…");previewNotice->show();enabled();debounce.start();}
+    void populate(){
+        updating=true;QString current;
+        if(files->currentItem())current=files->currentItem()->data(0,Qt::UserRole).toString();
+        files->clear();auto index=int(mode());shownSource=index;QSet<QString> eligible;
+        for(const auto& file:state.files)if(mode()!=commitmodel::Source::Index||file.staged())eligible.insert(file.path);
+        if(!initialized.contains(index)){selections[index]=eligible;initialized.insert(index);}else selections[index].intersect(eligible);
+        auto project=new ProjectTreeItem(files,{QFileInfo(root).fileName()});project->setFlags(project->flags()|Qt::ItemIsUserCheckable|Qt::ItemIsAutoTristate);
+        project->setCheckState(0,Qt::Unchecked);project->setIcon(0,projectIcon(project->text(0),true));
+        QHash<QString,QTreeWidgetItem*> directories;directories.insert({},project);
+        QTreeWidgetItem* first=nullptr;
+        for(const auto& file:state.files){
+            if(!eligible.contains(file.path))continue;
+            auto parts=file.path.split('/');QString prefix;QTreeWidgetItem* parent=project;
+            for(int i=0;i<parts.size()-1;++i){prefix+=(prefix.isEmpty()?QString{}:"/")+parts[i];if(!directories.contains(prefix)){
+                auto dir=new ProjectTreeItem(parent,{parts[i]});dir->setFlags(dir->flags()|Qt::ItemIsUserCheckable|Qt::ItemIsAutoTristate);dir->setCheckState(0,Qt::Unchecked);dir->setIcon(0,projectIcon(parts[i],true));directories[prefix]=dir;
+            }parent=directories[prefix];}
+            auto item=new ProjectTreeItem(parent,{parts.last(),QString(QChar(file.index))+QChar(file.work)});
+            item->setData(0,Qt::UserRole,file.path);item->setToolTip(0,file.path);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
+            item->setIcon(0,projectIcon(file.path,false));item->setCheckState(0,selections[index].contains(file.path)?Qt::Checked:Qt::Unchecked);
+            char kind=(mode()==commitmodel::Source::Index?file.index:file.work);if(kind==' ')kind=file.index;
+            item->setForeground(0,theme::gitFileColor(kind=='?'||kind=='A'?'A':kind=='D'?'D':'M'));
+            if(!first||file.path==current)first=item;
+        }
+        files->sortItems(0,Qt::AscendingOrder);files->expandAll();
+        if(current.isEmpty())for(QTreeWidgetItemIterator it(files);*it;++it)if((*it)->data(0,Qt::UserRole).isValid()){first=*it;break;}
+        if(first)files->setCurrentItem(first);
+        if(current.isEmpty())files->scrollToTop();
+        updating=false;schedule();
+    }
+    void prepare(){
+        if(committing||refreshing)return;
+        if(preparing){rebuild=true;return;}preparing=true;rebuild=false;enabled();
+        auto request=revision;auto paths=selectedPaths();auto selectedMode=mode();status->setText(QString("%1 files · 正在准备 commit 快照…").arg(paths.size()));
+        auto watcher=new QFutureWatcher<commitmodel::PlanPtr>(this);
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,request]{
+            auto result=watcher->result();watcher->deleteLater();preparing=false;
+            if(request==revision){plan=result;planRevision=request;status->setText(plan->error.isEmpty()?QString("%1 files · %2").arg(plan->paths.size()).arg(plan->hasChanges?"有可提交的变更":"没有内容变化"):plan->error);preview();}
+            enabled();if(rebuild||request!=revision)debounce.start(0);
+        });
+        watcher->setFuture(QtConcurrent::run(commitmodel::prepare,root,paths,selectedMode));
+    }
+    void preview(){
+        ++previewRevision;if(!plan||!plan->error.isEmpty())return;
+        auto item=files->currentItem();auto path=item?item->data(0,Qt::UserRole).toString():QString{};
+        if(path.isEmpty()){comparison->hide();previewNotice->setText("请选择文件查看 diff。");previewNotice->show();return;}
+        if(previewing){previewAgain=true;return;}
+        previewing=true;previewAgain=false;auto request=previewRevision;auto snapshot=plan;auto selected=plan->paths.contains(path);auto selectedMode=mode();
+        diffTitle->setText("Diff · "+path+(selected?QString{}:" · 未勾选"));comparison->hide();previewNotice->setText("正在读取文件版本…");previewNotice->show();
+        auto watcher=new QFutureWatcher<commitmodel::Preview>(this);
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,request,path]{
+            auto value=watcher->result();watcher->deleteLater();previewing=false;
+            if(request==previewRevision){
+                if(value.text){comparison->load(QDir(root).filePath(path),value.after,true,false);comparison->setBaseline(value.before);comparison->applyShortcuts(owner);comparison->show();comparison->toggleSideBySide();previewNotice->hide();}
+                else {comparison->hide();previewNotice->setText(value.error.isEmpty()?value.notice:value.error);previewNotice->show();}
+            }
+            if(previewAgain||request!=previewRevision)preview();
+        });
+        watcher->setFuture(QtConcurrent::run([snapshot,selected,path,selectedMode]{
+            auto value=selected?snapshot:commitmodel::prepare(snapshot->root,{path},selectedMode);
+            return commitmodel::preview(value,path);
+        }));
+    }
+    void refresh(){
+        if(committing||refreshing)return;refreshing=true;++revision;++previewRevision;plan.reset();enabled();inputs->setEnabled(false);refreshButton->setEnabled(false);status->setText("正在读取 git status…");
+        auto watcher=new QFutureWatcher<commitmodel::State>(this);
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher]{
+            state=watcher->result();watcher->deleteLater();refreshing=false;inputs->setEnabled(true);refreshButton->setEnabled(true);
+            if(!state.error.isEmpty()){status->setText(state.error);return;}
+            branch->setText("branch · "+(state.branch.isEmpty()?"HEAD "+state.head.left(8):state.branch));
+            if(initialized.isEmpty()){bool staged=false;for(const auto& file:state.files)staged|=file.staged();QSignalBlocker blocker(source);source->setCurrentIndex(staged?1:0);}
+            amend->setEnabled(!state.head.isEmpty()&&state.operation.isEmpty());if(!amend->isEnabled())amend->setChecked(false);
+            author->setPlaceholderText(amend->isChecked()?state.lastAuthor:state.author);populate();
+        });
+        watcher->setFuture(QtConcurrent::run(commitmodel::readState,root));
+    }
+    void commit(bool pushAfter){
+        if(!submit->isEnabled()||!plan)return;
+        if(!author->text().trimmed().isEmpty()&&!QRegularExpression("^.+ <[^<>]+>$").match(author->text().trimmed()).hasMatch()){
+            QMessageBox::warning(this,"Author","请使用 Name <email> 格式，留空则沿用 Git 的作者信息。");return;
+        }
+        if(amend->isChecked()){
+            QMessageBox confirm(QMessageBox::Question,"commit --amend","将重写最后一次 commit："+plan->head.left(8),QMessageBox::Ok|QMessageBox::Cancel,this);
+            confirm.setOption(QMessageBox::Option::DontUseNativeDialog);confirm.setDefaultButton(QMessageBox::Cancel);if(confirm.exec()!=QMessageBox::Ok)return;
+        }
+        committing=true;inputs->setEnabled(false);refreshButton->setEnabled(false);enabled();status->setText("正在核对 commit 内容…");
+        auto watcher=new QFutureWatcher<commitmodel::Validated>(this);auto snapshot=plan;
+        connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,pushAfter]{
+            auto checked=watcher->result();watcher->deleteLater();
+            if(!checked.error.isEmpty()){
+                committing=false;inputs->setEnabled(true);refreshButton->setEnabled(true);status->setText(checked.error);
+                QMessageBox::information(this,"commit 内容已变化",checked.error);refresh();return;
+            }
+            auto result=commitmodel::commit(checked,message->toPlainText(),{amend->isChecked(),signoff->isChecked(),author->text()},[this](const auto& args,const auto& env,const auto& input){return gitui::runOperation(this,root,"commit",args,env,input);});
+            committing=false;inputs->setEnabled(true);refreshButton->setEnabled(true);
+            if(!result.committed){status->setText(result.error.isEmpty()?"commit 未完成":result.error);schedule();return;}
+            if(!result.warning.isEmpty())QMessageBox::information(this,"commit",result.warning);
+            pushRequested=pushAfter;committed=true;accept();
+        });
+        watcher->setFuture(QtConcurrent::run(commitmodel::validate,snapshot));
+    }
+    void reject()override{if(!committing)QDialog::reject();}
+public:
+    bool committed=false,pushRequested=false;
+    CommitDialog(QWidget* parent,QString directory):QDialog(parent),root(std::move(directory)),owner(parent){
+        setObjectName("commitDialog");setWindowTitle("commit");resize(1100,780);setMinimumSize(820,620);
+        auto outer=new QVBoxLayout(this);outer->setContentsMargins(20,16,20,16);outer->setSpacing(12);
+        auto bar=new QHBoxLayout;branch=new QLabel("branch");bar->addWidget(branch);bar->addStretch();bar->addWidget(new QLabel("Source"));
+        source=new QComboBox;source->setObjectName("commitSource");source->addItem("Working tree",int(commitmodel::Source::WorkingTree));source->addItem("Staged",int(commitmodel::Source::Index));bar->addWidget(source);
+        refreshButton=new QToolButton;refreshButton->setObjectName("commitRefresh");refreshButton->setAutoRaise(true);refreshButton->setIcon(activityIcon(Activity::Refresh));refreshButton->setToolTip("Refresh");bar->addWidget(refreshButton);outer->addLayout(bar);
+        auto vertical=new QSplitter(Qt::Vertical);outer->addWidget(vertical,1);
+        auto top=new QWidget;auto topLayout=new QHBoxLayout(top);topLayout->setContentsMargins(0,0,0,0);topLayout->setSpacing(18);
+        inputs=new QWidget;auto left=new QVBoxLayout(inputs);left->setContentsMargins(0,0,0,0);left->setSpacing(8);
+        files=new QTreeWidget;files->setObjectName("commitFiles");files->setHeaderLabels({"Changes","Status"});files->setUniformRowHeights(true);files->setIndentation(18);files->setColumnWidth(1,65);files->header()->setSectionResizeMode(0,QHeaderView::Stretch);files->header()->setSectionResizeMode(1,QHeaderView::ResizeToContents);left->addWidget(files,2);
+        auto title=new QHBoxLayout;title->addWidget(new QLabel("Commit Message"));title->addStretch();auto compose=new QToolButton;
+        compose->setObjectName("commitCompose");compose->setAutoRaise(true);compose->setIcon(activityIcon(Activity::CommitMessage));compose->setToolTip("Commit Message · 按 type、scope 等生成说明");compose->setAccessibleName("Commit Message Builder");title->addWidget(compose);left->addLayout(title);
+        message=new QPlainTextEdit;message->setObjectName("commitMessage");message->setPlaceholderText("输入 Commit Message，或点击右上角按钮生成。");left->addWidget(message,1);topLayout->addWidget(inputs,3);
+        optionsPane=new QWidget;auto form=new QFormLayout(optionsPane);form->setContentsMargins(0,4,0,0);form->setSpacing(14);
+        auto heading=new QLabel("Git");heading->setProperty("role","heading");form->addRow(heading);
+        author=new QLineEdit;author->setObjectName("commitAuthor");author->setToolTip("Name <email>；留空使用 Git 默认作者");form->addRow("Author",author);
+        amend=new QCheckBox("commit --amend");amend->setObjectName("commitAmend");form->addRow(amend);
+        signoff=new QCheckBox("commit --signoff");signoff->setObjectName("commitSignoff");form->addRow(signoff);
+        auto note=new QLabel("勾选仅决定本次 commit 的文件。\nWorking tree 使用完整磁盘内容；Staged 保留部分暂存的边界。\n预览不会修改真实 index。");note->setWordWrap(true);note->setProperty("role","muted");form->addRow(note);topLayout->addWidget(optionsPane,1);vertical->addWidget(top);
+        auto bottom=new QWidget;auto bottomLayout=new QVBoxLayout(bottom);bottomLayout->setContentsMargins(0,0,0,0);diffTitle=new QLabel("Diff");bottomLayout->addWidget(diffTitle);
+        comparison=new Editor;comparison->setObjectName("commitComparison");comparison->hide();bottomLayout->addWidget(comparison,1);
+        previewNotice=new QLabel("请选择文件查看 diff。");previewNotice->setWordWrap(true);bottomLayout->addWidget(previewNotice,1);vertical->addWidget(bottom);vertical->setSizes({380,300});
+        auto footer=new QHBoxLayout;status=new QLabel;status->setWordWrap(true);status->setProperty("role","muted");footer->addWidget(status,1);
+        auto cancel=new QPushButton("Cancel");connect(cancel,&QPushButton::clicked,this,&CommitDialog::reject);footer->addWidget(cancel);
+        submit=new QToolButton;submit->setObjectName("commitSubmit");submit->setText("commit");submit->setProperty("role","commitPrimary");submit->setPopupMode(QToolButton::MenuButtonPopup);
+        auto menu=new QMenu(submit);auto push=menu->addAction("commit and push…");submit->setMenu(menu);footer->addWidget(submit);outer->addLayout(footer);
+        connect(submit,&QToolButton::clicked,this,[this]{commit(false);});connect(push,&QAction::triggered,this,[this]{commit(true);});
+        debounce.setSingleShot(true);debounce.setInterval(120);connect(&debounce,&QTimer::timeout,this,[this]{prepare();});
+        connect(files,&QTreeWidget::itemChanged,this,[this](QTreeWidgetItem* item,int column){
+            if(updating||column!=0||!item->data(0,Qt::UserRole).isValid())return;
+            auto path=item->data(0,Qt::UserRole).toString();
+            if(item->checkState(0)==Qt::Checked)selections[shownSource].insert(path);else selections[shownSource].remove(path);
+            schedule();
+        });
+        connect(files,&QTreeWidget::currentItemChanged,this,[this]{if(!updating)preview();});
+        connect(source,&QComboBox::currentIndexChanged,this,[this]{populate();});connect(refreshButton,&QToolButton::clicked,this,[this]{refresh();});
+        connect(message,&QPlainTextEdit::textChanged,this,[this]{enabled();});
+        connect(amend,&QCheckBox::toggled,this,[this](bool checked){author->setPlaceholderText(checked?state.lastAuthor:state.author);if(checked&&message->toPlainText().trimmed().isEmpty())message->setPlainText(state.lastMessage);enabled();});
+        connect(compose,&QToolButton::clicked,this,[this]{auto text=messageComposer(this,root,selectedPaths());if(!text.isEmpty())message->setPlainText(text);});
+        refresh();
+    }
+};
+}
+void gitui::commit(QWidget* parent,const QString& root){
+    auto repository=gitprocess::execute(root,{"rev-parse","--show-toplevel"});
+    if(repository.code){QMessageBox::information(parent,"commit","当前目录没有可用的 Git worktree。");return;}
+    CommitDialog dialog(parent,repository.text());dialog.exec();
+    if(dialog.committed&&dialog.pushRequested)gitui::push(parent,repository.text());
+}

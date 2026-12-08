@@ -40,6 +40,9 @@ inline QPalette palette() {
     p.setColor(QPalette::Disabled,QPalette::ButtonText,QColor("#687584"));
     return p;
 }
+inline QColor gitFileColor(char status){
+    return QColor(status=='A'?"#8fd0a1":status=='D'?"#f18c90":status=='M'?"#80baff":"#e5e9ef");
+}
 inline QString stylesheet() {
     QString css = R"(
 QDialog { background:@surface; }
@@ -48,22 +51,29 @@ QLabel { color:@text; }
 QLabel[role="heading"] { font-weight:600; padding-bottom:8px; }
 QLabel[role="muted"] { color:@muted; }
 QLabel[role="project"] { font-weight:600; padding:0 10px 4px 10px; }
-QLineEdit, QComboBox, QSpinBox, QKeySequenceEdit {
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {
     background:@canvas; color:@text; border:1px solid @border;
     border-radius:@radiuspx; min-height:@heightpx; padding:0 9px;
     selection-background-color:#38587c; placeholder-text-color:@muted;
 }
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QKeySequenceEdit:focus { border-color:@accent; }
-QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled { color:#687584; background:@surface; }
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QKeySequenceEdit:focus { border-color:@accent; }
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color:#687584; background:@surface; }
 QKeySequenceEdit QLineEdit { border:0; padding:0; }
+QKeySequenceEdit[role="shortcutBinding"] { border:0; padding:0; background:transparent; }
+QKeySequenceEdit[role="shortcutBinding"] QLineEdit {
+    background:@canvas; color:@text; border:1px solid @border;
+    border-radius:@radiuspx; padding:0 9px; min-height:@heightpx;
+}
+QKeySequenceEdit[role="shortcutBinding"] QLineEdit:focus { border-color:@accent; }
+QHeaderView::section { background:@surface; color:@muted; border:0; border-bottom:1px solid @border; padding:6px 8px; }
 QComboBox { padding-right:28px; }
 QComboBox::drop-down { border:0; width:26px; }
 QComboBox::down-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
-QSpinBox { padding-right:24px; }
-QSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:22px; height:16px; border:0; background:transparent; }
-QSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:22px; height:16px; border:0; background:transparent; }
-QSpinBox::up-arrow { image:url(:/ui/chevron-up.png); width:12px; height:12px; }
-QSpinBox::down-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
+QSpinBox, QDoubleSpinBox { padding-right:24px; }
+QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin:border; subcontrol-position:top right; width:22px; height:16px; border:0; background:transparent; }
+QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin:border; subcontrol-position:bottom right; width:22px; height:16px; border:0; background:transparent; }
+QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image:url(:/ui/chevron-up.png); width:12px; height:12px; }
+QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
 QComboBox QAbstractItemView { background:@raised; border:1px solid @border; padding:4px; selection-background-color:#35485f; outline:0; }
 QAbstractItemView { outline:0; }
 QAbstractItemView::item { padding-top:2px; padding-bottom:2px; }
@@ -106,6 +116,13 @@ QTabBar::tab { border:0; padding:6px 9px; background:@surface; color:@muted; }
 QTabBar::tab:selected { background:@canvas; color:@text; }
 QTabBar::tab:!selected:hover { background:@raised; }
 QToolBar { spacing:6px; border:0; padding:4px; }
+QToolButton[role="commitPrimary"] { background:#375d8d; color:#f1f5fb; border:1px solid #5277a6; border-radius:5px; min-height:32px; padding:0 38px 0 16px; }
+QToolButton[role="commitPrimary"]:hover { background:#436d9f; }
+QToolButton[role="commitPrimary"]:disabled { background:#252b33; color:#697584; border-color:#303843; }
+QToolButton[role="commitPrimary"]::menu-button { border-left:1px solid #5277a6; width:26px; }
+QToolButton[role="commitPrimary"]::menu-arrow { image:url(:/ui/chevron-down.png); width:12px; height:12px; }
+QToolBar[role="projectHeader"] { background:@surface; border:0; border-bottom:1px solid @border; padding:3px 8px; spacing:12px; }
+QLabel[role="projectTitle"] { font-weight:600; padding:0 8px; }
 QToolBar[role="activity"] { background:#1b2026; border-right:1px solid #353b43; padding:2px; }
 QToolBar[role="activity"] QToolButton { padding:7px 6px; }
 QStatusBar { background:@surface; border-top:1px solid #323943; }

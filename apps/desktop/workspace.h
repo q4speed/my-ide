@@ -16,6 +16,9 @@ struct Snapshot {
         }
         return false;
     }
+    bool gitRepository=false;
+    QString branch,gitHead;
+    QSet<QString> staged,gitAdded;
     QString head;
     QString error;
 };

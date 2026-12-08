@@ -1,6 +1,7 @@
 #include "editor.h"
 #include "markdownpreview.h"
 #include "appearance.h"
+#include "editorcommands.h"
 #include <Qsci/qscilexerbash.h>
 #include <Qsci/qscilexercpp.h>
 #include <Qsci/qscilexercss.h>
@@ -371,7 +372,11 @@ void Editor::configureChangeMarkers(){
         code->markerDefine(marker,id);
     }
 }
+void Editor::applyShortcuts(QWidget* commandsOwner){
+    for(auto view:{code,leftCode,originalView})editorcommands::apply(view,commandsOwner?commandsOwner:window());
+}
 void Editor::applyFont() {
+    applyShortcuts();
     auto wrapping =
         QSettings().value("editor/wrap", false).toBool() ? QsciScintilla::WrapWord : QsciScintilla::WrapNone;
     for (auto view : {code, leftCode}) {
@@ -383,18 +388,26 @@ void Editor::applyFont() {
         lex->setFont(font);
     code->setFont(font);
     code->setMarginsFont(font);
-    configureChangeMarkers();
     code->setMarginWidth(0, "00000");
     originalView->setFont(font);
     leftCode->setFont(font);
     if(leftCode->lexer())leftCode->lexer()->setFont(font);
     configureOriginalStyles();
+    for(auto view:{code,leftCode,originalView}){
+        view->SendScintilla(QsciScintilla::SCI_SETEXTRAASCENT,0);
+        view->SendScintilla(QsciScintilla::SCI_SETEXTRADESCENT,0);
+        const int natural=view->SendScintilla(QsciScintilla::SCI_TEXTHEIGHT,0);
+        const int extra=qRound(natural*(appearance::lineSpacing()-1.0));
+        view->SendScintilla(QsciScintilla::SCI_SETEXTRAASCENT,extra/2);
+        view->SendScintilla(QsciScintilla::SCI_SETEXTRADESCENT,extra-extra/2);
+    }
+    configureChangeMarkers();
     auto ui=QApplication::font();markdownPreview->document()->setDefaultFont(ui);
     if(markdown&&markdownPreview->isVisible())updateMarkdown();
     paintHunks();
 }
 void Editor::refreshLanguages() { highlight(languagePath);configureOriginalStyles();paintHunks(); }
-void Editor::load(const QString &path, const QString &text, bool ro) {
+void Editor::load(const QString &path, const QString &text, bool ro,bool allowMarkdown) {
     clearBaseline();
     highlight(path);
     applyFont();
@@ -402,7 +415,7 @@ void Editor::load(const QString &path, const QString &text, bool ro) {
     code->setModified(false);
     code->setReadOnly(ro);
     auto ext=QFileInfo(path).suffix().toLower();
-    markdown=ext=="md"||ext=="markdown"||ext=="mdown";
+    markdown=allowMarkdown&&(ext=="md"||ext=="markdown"||ext=="mdown");
     if(markdown){
         markdownPreview->document()->setBaseUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()+"/"));
         setMarkdownMode(qBound(0,QSettings().value("editor/markdownMode",2).toInt(),2));

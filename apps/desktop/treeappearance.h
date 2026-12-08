@@ -5,7 +5,12 @@
 class ProjectTreeItem final : public QTreeWidgetItem {
   public:
     using QTreeWidgetItem::QTreeWidgetItem;
+    static constexpr int GitIgnoredRole = Qt::UserRole + 4;
     bool operator<(const QTreeWidgetItem &other) const override {
+        const bool ignored = data(0, GitIgnoredRole).toBool();
+        const bool otherIgnored = other.data(0, GitIgnoredRole).toBool();
+        if (ignored != otherIgnored)
+            return ignored;
         bool file = data(0, Qt::UserRole).isValid(), otherFile = other.data(0, Qt::UserRole).isValid();
         if (file != otherFile)
             return !file;

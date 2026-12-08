@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <QtWidgets>
-enum class Activity { Files, Search, History, Run, Settings, Previous, Next, Original, Split, ExpandAll, CollapseAll, Source, Preview };
+enum class Activity { Files, Search, History, Run, Settings, Previous, Next, Original, Split, ExpandAll, CollapseAll, Source, Preview, Branch, Refresh, CommitMessage };
 inline QIcon activityIcon(Activity kind) {
     QPixmap pix(48, 48);
     pix.fill(Qt::transparent);
@@ -10,6 +10,14 @@ inline QIcon activityIcon(Activity kind) {
     p.scale(2, 2);
     p.setPen(QPen(QColor("#c0c6cf"), 1.55, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     switch (kind) {
+    case Activity::Refresh:
+        p.drawArc(QRectF(5,5,14,14),40*16,290*16);p.drawPolyline(QPolygonF{{16,3},{20,7},{15,8}});break;
+    case Activity::CommitMessage:
+        p.drawRoundedRect(QRectF(4,3,16,18),2,2);p.drawLine(8,8,16,8);p.drawLine(8,12,16,12);p.drawLine(8,16,13,16);break;
+    case Activity::Branch:
+        p.drawEllipse(QPointF(7,5),2,2);p.drawEllipse(QPointF(7,19),2,2);p.drawEllipse(QPointF(17,5),2,2);
+        p.drawLine(7,7,7,17);p.drawLine(17,7,17,10);p.drawLine(17,10,7,15);
+        break;
     case Activity::Files:
         p.drawRoundedRect(QRectF(7, 6, 13, 15), 1, 1);
         p.drawPolyline(QPolygonF{{4, 17}, {4, 3}, {16, 3}});

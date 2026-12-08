@@ -4,6 +4,10 @@
 
 namespace appearance {
 constexpr int defaultPoints = 15;
+constexpr double defaultLineSpacing = 1.3;
+inline double lineSpacing() {
+    return qBound(1.0,QSettings().value("editor/lineSpacing",defaultLineSpacing).toDouble(),2.0);
+}
 inline int points() {
     return qBound(10, QSettings().value("appearance/fontPoints", defaultPoints).toInt(), 32);
 }

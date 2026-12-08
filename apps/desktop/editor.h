@@ -20,12 +20,13 @@ public:
     bool isMarkdown()const{return markdown;}
     int markdownMode()const{return currentMarkdownMode;}
     void setMarkdownMode(int mode);
-    void load(const QString &path, const QString &text, bool readOnly);
+    void load(const QString &path, const QString &text, bool readOnly,bool allowMarkdown=true);
     void setBaseline(QString text);
     void clearBaseline();
     void showFind();
     void navigate(int delta);
     void applyFont();
+    void applyShortcuts(QWidget* commandsOwner=nullptr);
     void refreshLanguages();
     void toggleOriginal();
     void toggleSideBySide();

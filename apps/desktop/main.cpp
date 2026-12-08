@@ -3,25 +3,24 @@
 #include "console.h"
 #include "draft.h"
 #include "editor.h"
+#include "editorcommands.h"
 #include "editortabs.h"
 #include "gitui.h"
+#include "gitactions.h"
 #include "review/ChangeTree.h"
 #include "searchpanel.h"
+#include "shortcuts.h"
 #include "treeappearance.h"
 #include <QtConcurrent>
 
 namespace {
 QString readText(const QByteArray &data) { return QString::fromUtf8(data).replace("\r\n", "\n"); }
-QColor statusColor(char c) {
-    return c == 'A'   ? QColor("#8fd0a1")
-           : c == 'D' ? QColor("#f18c90")
-           : c == 'M' ? QColor("#80baff")
-                      : QColor("#e5e9ef");
-}
+QColor statusColor(char c) { return theme::gitFileColor(c); }
+
 struct Document {
     QString path;
     QByteArray disk;
-    bool existed = true, deleted = false, bom = false, crlf = false;
+    bool existed = true, deleted = false, bom = false, crlf = false, compareGit = false;
 };
 class Window : public QMainWindow {
   public:
@@ -44,51 +43,88 @@ class Window : public QMainWindow {
         auto runMenu = menuBar()->addMenu("运行");
         extensions = menuBar()->addMenu("扩展");
         rebuildExtensions();
-        fileMenu->addAction("打开项目…", QKeySequence::Open, this, [this] {
+        auto openProject = fileMenu->addAction("打开项目…", QKeySequence::Open, this, [this] {
             auto dir = QFileDialog::getExistingDirectory(this, "打开项目", ws->root);
             if (!dir.isEmpty() && canClose())
                 openRoot(dir);
         });
-        fileMenu->addAction("克隆仓库…", this, [this] {
+        auto cloneRepo = fileMenu->addAction("clone…", this, [this] {
             auto dir = gitui::clone(this);
             if (!dir.isEmpty() && canClose())
                 openRoot(dir);
         });
         fileMenu->addSeparator();
-        fileMenu->addAction("保存", QKeySequence::Save, this, [this] { save(active()); });
-        fileMenu->addAction("关闭标签页",QKeySequence::Close,this,[this]{static_cast<EditorTabs*>(tabs)->closePage(tabs->currentWidget());});
+        auto saveFile = fileMenu->addAction("保存", QKeySequence::Save, this, [this] { save(active()); });
+        auto closeTab = fileMenu->addAction("关闭标签页",QKeySequence::Close,this,[this]{static_cast<EditorTabs*>(tabs)->closePage(tabs->currentWidget());});
         auto recent = reviewMenu->addAction("最近修改…", this, [this] { history(false); });
         auto bases = reviewMenu->addMenu("比较基线");
         bases->addAction("记录当前磁盘快照", this, [this] {
+            for(auto it=docs.begin();it!=docs.end();++it)it->compareGit=false;
             ws->captureRequested = true;
             scan();
         });
         bases->addAction("使用最近的快照", this, [this] {
+            for(auto it=docs.begin();it!=docs.end();++it)it->compareGit=false;
             ws->useSnapshot = true;
             scan();
         });
         bases->addAction("使用 Git HEAD", this, [this] {
+            for(auto it=docs.begin();it!=docs.end();++it)it->compareGit=false;
             ws->useSnapshot = false;
             scan();
         });
-        gitMenu->addAction("拉取当前分支", this, [this] {
-            if (gitui::pull(this, ws->root))
-                scan();
+        auto pullBranch = gitMenu->addAction("pull", this, [this] {
+            if (saveGitDrafts("pull") && gitui::pull(this, ws->root))
+                scan(true);
         });
-        gitMenu->addAction("提交更改…", this, [this] {
+        auto commitChanges = gitMenu->addAction("commit…", this, [this] {
+            if(!saveGitDrafts("commit"))return;
             gitui::commit(this, ws->root);
-            scan();
+            scan(true);
         });
+        auto pushBranch=gitMenu->addAction("push…",this,[this]{if(gitui::push(this,ws->root))scan(true);});
+        auto fetchRemote=gitMenu->addAction("fetch",this,[this]{if(gitui::fetch(this,ws->root)){message("远程信息已更新");scan(true);}});
+        gitMenu->addSeparator();
+        auto branches=gitMenu->addAction("branch…",this,[this]{branchMenu->popup(branchButton->mapToGlobal(QPoint(0,branchButton->height())));});
+        auto newBranch=gitMenu->addAction("switch -c…",this,[this]{if(gitui::createBranch(this,ws->root,[this]{return saveGitDrafts("switch");}))scan(true);});
+        gitMenu->addSeparator();
+        auto stage=gitMenu->addAction("add",this,[this]{auto path=gitTarget();if(saveGitDrafts("add",path)&&gitui::stagePath(this,ws->root,path))scan(true);});
+        auto unstage=gitMenu->addAction("restore --staged",this,[this]{if(gitui::stagePath(this,ws->root,gitTarget(),true))scan(true);});
+        auto gitHistory=gitMenu->addAction("log…",this,[this]{gitui::history(this,ws->root,gitTarget());});
+        auto gitDiff=gitMenu->addAction("diff HEAD",this,[this]{
+            auto path=gitTarget();if(path.isEmpty()||nodeDirectory(path))return;
+            open(path);auto editor=active();if(!editor||!docs.contains(editor)||docs[editor].path!=path)return;
+            docs[editor].compareGit=true;
+            if(docs[editor].deleted)editor->load(QDir(ws->root).filePath(path),QString{},true);
+            baseline(editor);
+            if(editor->isMarkdown())editor->setMarkdownMode(0);
+            editor->code->setFocus();updateMode();
+        });
+        repoActions={pullBranch,commitChanges,pushBranch,fetchRemote,branches,newBranch,stage,unstage,gitHistory,gitDiff};
+        auto projectBar=new QToolBar("项目",this);projectBar->setObjectName("projectHeader");projectBar->setProperty("role","projectHeader");
+        projectBar->setMovable(false);projectBar->setFloatable(false);projectBar->setFixedHeight(40);addToolBar(Qt::TopToolBarArea,projectBar);
+        projectTitle=new QLabel;projectTitle->setProperty("role","projectTitle");projectTitle->setMaximumWidth(240);projectBar->addWidget(projectTitle);
+        branchButton=new QToolButton;branchButton->setObjectName("gitBranchButton");branchButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        branchButton->setMaximumWidth(360);branchButton->setIcon(activityIcon(Activity::Branch));branchButton->setIconSize(QSize(18,18));branchButton->setPopupMode(QToolButton::InstantPopup);
+        branchMenu=new GitBranchMenu(this,{commitChanges,pullBranch,pushBranch,fetchRemote,newBranch},[this]{return saveGitDrafts("switch");},[this]{scan(true);});
+        branchButton->setMenu(branchMenu);projectBar->addWidget(branchButton);
         auto run = runMenu->addAction("运行…", this, [this] {
             if (canRun())
                 console->run(ws->root);
         });
         auto stop = runMenu->addAction("停止", this, [this] { console->stop(); });
-        runMenu->addAction("打开终端", this, [this] { console->terminal(ws->root); });
-        runMenu->addAction("启动调试…", this, [this] {
+        auto openTerminal = runMenu->addAction("打开终端", this, [this] { console->terminal(contextPath?QDir(ws->root).filePath(nodeFolder(*contextPath)):ws->root); });
+        auto startDebug = runMenu->addAction("启动调试…", this, [this] {
             if (canRun())
                 console->debug(ws->root, ws->root + "/" + docs.value(active()).path);
         });
+        auto copyRelative=fileMenu->addAction("复制相对路径",this,[this]{QApplication::clipboard()->setText(gitTarget().isEmpty()?".":gitTarget());});
+        auto copyAbsolute=fileMenu->addAction("复制绝对路径",this,[this]{QApplication::clipboard()->setText(QDir::toNativeSeparators(QDir(ws->root).filePath(gitTarget())));});
+#ifdef Q_OS_MAC
+        auto reveal=fileMenu->addAction("在 Finder 中打开目录",this,[this]{QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(ws->root).filePath(nodeFolder(gitTarget()))));});
+#else
+        auto reveal=fileMenu->addAction("在文件管理器中打开目录",this,[this]{QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(ws->root).filePath(nodeFolder(gitTarget()))));});
+#endif
         auto fonts = reviewMenu->addMenu("字号");
         auto changeFont = [this](int size) {
             QSettings().setValue("appearance/fontPoints", qBound(10, size, 32));
@@ -98,7 +134,6 @@ class Window : public QMainWindow {
             for (auto view : console->findChildren<QPlainTextEdit *>())
                 view->setFont(appearance::codeFont());
             tree->setIconSize(QSize(appearance::points() + 5, appearance::points() + 5));
-            if(searchAction)searchAction->setShortcut(QKeySequence(QSettings().value("shortcuts/projectSearch","Ctrl+Shift+F").toString(),QKeySequence::PortableText));
             message(QString("字号：%1 pt").arg(appearance::points()));
         };
         fileMenu->addSeparator();
@@ -108,12 +143,12 @@ class Window : public QMainWindow {
 
         auto larger = fonts->addAction("放大", this, [changeFont] { changeFont(appearance::points() + 1); });
         larger->setShortcuts({QKeySequence("Ctrl++"), QKeySequence("Ctrl+=")});
-        fonts->addAction(
+        auto smaller = fonts->addAction(
             "缩小", this, [changeFont] { changeFont(appearance::points() - 1); }, QKeySequence("Ctrl+-"));
-        fonts->addAction(
+        auto resetFont = fonts->addAction(
             "恢复默认（15 pt）", this, [changeFont] { changeFont(appearance::defaultPoints); },
             QKeySequence("Ctrl+0"));
-        fonts->addAction("设置字号…", this, [this, changeFont] {
+        auto chooseFont = fonts->addAction("设置字号…", this, [this, changeFont] {
             bool ok = false;
             auto n = QInputDialog::getInt(this, "字号", "界面和代码字号（pt）", appearance::points(), 10, 32,
                                           1, &ok);
@@ -164,7 +199,7 @@ class Window : public QMainWindow {
         };
         auto files = bar->addAction(activityIcon(Activity::Files), "项目文件");
         auto search = editMenu->addAction("在文件中查找…");searchAction=search;
-        search->setShortcut(QKeySequence(QSettings().value("shortcuts/projectSearch","Ctrl+Shift+F").toString(),QKeySequence::PortableText));
+        search->setShortcut(QKeySequence("Ctrl+Shift+F"));
 
         files->setShortcut(QKeySequence("Ctrl+Shift+E"));
         connect(files,&QAction::triggered,this,[left]{left->setVisible(!left->isVisible());});
@@ -176,7 +211,7 @@ class Window : public QMainWindow {
                 if(selected->data(0,Qt::UserRole).isValid())path=QFileInfo(path).path();
             }else if(active()&&docs.contains(active()))path=QFileInfo(docs[active()].path).path();
             if(path==".")path.clear();
-            searchPanel->setFolder(path);searchDialog->show();searchDialog->raise();searchDialog->activateWindow();searchPanel->focusSearch();
+            searchPanel->setFolder(path,contextPath.has_value());searchDialog->show();searchDialog->raise();searchDialog->activateWindow();searchPanel->focusSearch();
         });
         recent->setIcon(activityIcon(Activity::History));
         bar->addAction(recent);
@@ -197,21 +232,21 @@ class Window : public QMainWindow {
         auto controls = new QHBoxLayout;
         mode = new QLabel;
         controls->addWidget(mode, 1);
-        auto reviewAction=[&](QString title,auto callback){
+        auto reviewAction=[&](QString id,QString title,auto callback){
             auto action=reviewMenu->addAction(title,this,callback);
-            reviewActions<<action;
+            reviewActions<<action;shortcuts::bind(action,id,"审阅");
         };
-        reviewAction("上一处改动",[this]{if(active())active()->navigate(-1);});
-        reviewAction("下一处改动",[this]{if(active())active()->navigate(1);});
-        reviewAction("展开原文",[this]{if(active())active()->toggleOriginal();});
-        reviewAction("左右对比",[this]{if(active())active()->toggleSideBySide();});
-        reviewAction("文件历史",[this]{history(true);});
+        reviewAction("previousChange","上一处改动",[this]{if(active())active()->navigate(-1);});
+        reviewAction("nextChange","下一处改动",[this]{if(active())active()->navigate(1);});
+        reviewAction("showOriginal","展开原文",[this]{if(active())active()->toggleOriginal();});
+        reviewAction("sideBySide","左右对比",[this]{if(active())active()->toggleSideBySide();});
+        reviewAction("fileHistory","文件历史",[this]{history(true);});
 
         auto editorTabs=new EditorTabs;
         tabs=editorTabs;
         editorTabs->confirmClose=[this](QWidget* page){return confirm(static_cast<Editor*>(page));};
         editorTabs->isModified=[](QWidget* page){return static_cast<Editor*>(page)->code->isModified();};
-        editorTabs->release=[this](QWidget* page){docs.remove(static_cast<Editor*>(page));refreshTreeColors();};
+        editorTabs->release=[this](QWidget* page){docs.remove(static_cast<Editor*>(page));baselineRequests.remove(static_cast<Editor*>(page));refreshTreeColors();};
         tabs->setTabsClosable(true);
         tabs->setDocumentMode(true);
         tabs->setMovable(true);
@@ -256,7 +291,14 @@ class Window : public QMainWindow {
                     active()->code->setCursorPosition(line - 1, 0);
             }
         };
-        connect(tabs, &QTabWidget::currentChanged, this, [this] { updateMode(); });
+        connect(tabs, &QTabWidget::currentChanged, this, [this] {treeTargetPreferred=false;updateMode();});
+        connect(qApp,&QApplication::focusChanged,this,[this](QWidget*,QWidget* now){
+            if(!now||!ws)return;
+            if(now==tree||tree->isAncestorOf(now))treeTargetPreferred=true;
+            else if(qobject_cast<QsciScintilla*>(now))treeTargetPreferred=false;
+            else return;
+            updateGitActions();
+        });
         connect(tree, &QTreeWidget::itemDoubleClicked, this, [this](auto item, int) {
             auto path = item->data(0, Qt::UserRole).toString();
             if (!path.isEmpty())
@@ -267,8 +309,15 @@ class Window : public QMainWindow {
             auto path=item->data(0,Qt::UserRole+1).toString();
             if(snapshot.isIgnored(path)&&!item->data(0,Qt::UserRole).isValid())populateIgnored(item);
         });
-        auto breakpoint = new QShortcut(QKeySequence(Qt::Key_F9), this);
-        connect(breakpoint, &QShortcut::activated, this, [this] {
+        tree->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(tree,&QTreeWidget::customContextMenuRequested,this,[this](QPoint point){
+            auto item=tree->itemAt(point);if(!item)return;
+            auto path=item->data(0,Qt::UserRole+1).toString();
+            showProjectContext(path,tree->viewport()->mapToGlobal(point));
+        });
+        connect(tree,&QTreeWidget::currentItemChanged,this,[this]{updateGitActions();});
+        auto breakpoint = runMenu->addAction("切换断点");breakpoint->setShortcut(QKeySequence(Qt::Key_F9));
+        connect(breakpoint, &QAction::triggered, this, [this] {
             auto e = active();
             if (!e || !docs.contains(e))
                 return;
@@ -349,6 +398,38 @@ class Window : public QMainWindow {
             if (active())
                 active()->code->findNext();
         });
+        shortcuts::bind(openProject,"openProject","文件");
+        shortcuts::bind(cloneRepo,"cloneRepo","文件");
+        shortcuts::bind(saveFile,"save","文件");
+        shortcuts::bind(closeTab,"closeTab","文件");
+        shortcuts::bind(prefs,"settings","文件");
+        shortcuts::bind(search,"projectSearch","编辑");
+        shortcuts::bind(find,"find","编辑");
+        shortcuts::bind(next,"findNext","编辑");
+        shortcuts::bind(replace,"replace","编辑");
+        shortcuts::bind(jump,"goToLine","编辑");
+        shortcuts::bind(quick,"quickOpen","编辑");
+        shortcuts::bind(files,"toggleFiles","视图");
+        shortcuts::bind(larger,"zoomIn","视图");
+        shortcuts::bind(smaller,"zoomOut","视图");
+        shortcuts::bind(resetFont,"resetZoom","视图");
+        shortcuts::bind(chooseFont,"fontSize","视图");
+        shortcuts::bind(recent,"recentChanges","审阅");
+        shortcuts::bind(pullBranch,"pull","Git");
+        shortcuts::bind(commitChanges,"commit","Git");
+        shortcuts::bind(pushBranch,"push","Git");shortcuts::bind(fetchRemote,"fetch","Git");
+        shortcuts::bind(branches,"branches","Git");shortcuts::bind(newBranch,"newBranch","Git");
+        shortcuts::bind(stage,"stage","Git");shortcuts::bind(unstage,"unstage","Git");
+        shortcuts::bind(gitHistory,"gitHistory","Git");shortcuts::bind(gitDiff,"gitDiff","Git");
+        shortcuts::bind(copyRelative,"copyRelativePath","文件");shortcuts::bind(copyAbsolute,"copyAbsolutePath","文件");
+        shortcuts::bind(reveal,"revealDirectory","文件");
+        shortcuts::bind(run,"run","运行");
+        shortcuts::bind(stop,"stop","运行");
+        shortcuts::bind(openTerminal,"terminal","运行");
+        shortcuts::bind(startDebug,"debug","运行");
+        shortcuts::bind(breakpoint,"breakpoint","运行");
+        editMenu->addSeparator();
+        editorcommands::registerActions(this,editMenu,[this]{return active()?active()->code:nullptr;});
         auto changedOnDisk = [this](const QString &) {
             if (!wake.isActive())
                 wake.start();
@@ -364,6 +445,46 @@ class Window : public QMainWindow {
     }
     QTreeWidget *tree;
     QTabWidget *tabs;
+    QToolButton* branchButton;
+    GitBranchMenu* branchMenu;
+    QLabel* projectTitle;
+    void showProjectContext(const QString& path,const QPoint& position){
+        if(auto item=treeNode(path))tree->setCurrentItem(item);
+        {
+            QScopedValueRollback<std::optional<QString>> scope(contextPath,path);updateGitActions();
+            std::unique_ptr<QMenu> menu(createProjectMenu(path));menu->exec(position);
+        }
+        updateGitActions();
+    }
+    QMenu* createProjectMenu(const QString& path){
+        auto menu=new QMenu(this);menu->setObjectName("projectContextMenu");bool directory=nodeDirectory(path);
+        auto add=[&](QString id){if(auto action=command(id))menu->addAction(action);};
+        if(!directory)menu->addAction("打开",this,[this,path]{open(path);});
+        else menu->addAction(treeNode(path)&&treeNode(path)->isExpanded()?"收起":"展开",this,[this,path]{if(auto item=treeNode(path))item->setExpanded(!item->isExpanded());});
+        add("projectSearch");add("terminal");menu->addSeparator();
+        add("copyRelativePath");add("copyAbsolutePath");add("revealDirectory");menu->addSeparator();
+        menu->addAction(directory?"最近修改…":"此文件的最近修改…",this,[this,path,directory]{history(!directory,directory?QString{}:path);});
+        if(snapshot.gitRepository){
+            auto git=menu->addMenu("Git");
+            if(!snapshot.isIgnored(path)){
+                if(!directory)git->addAction(command("gitDiff"));
+                git->addAction(command("stage"));git->addAction(command("unstage"));git->addAction(command("gitHistory"));git->addSeparator();
+            }
+            for(const auto& id:{"commit","pull","push","fetch"})git->addAction(command(id));
+            git->addSeparator();git->addAction(command("branches"));git->addAction(command("newBranch"));
+        }
+        if(directory){
+            menu->addSeparator();
+            for(bool expand:{true,false})menu->addAction(expand?"展开子目录":"收起子目录",this,[this,path,expand]{
+                if(auto item=treeNode(path)){
+                    QList<QTreeWidgetItem*> pending{item};
+                    while(!pending.isEmpty()){auto child=pending.takeLast();child->setExpanded(expand);for(int i=0;i<child->childCount();++i)pending<<child->child(i);}
+                }
+            });
+        }
+        return menu;
+    }
+
     void open(const QString &path) {
         for (auto e : docs.keys())
             if (docs[e].path == path) {
@@ -422,6 +543,7 @@ class Window : public QMainWindow {
         e->openLocal=[this](QString abs){auto rel=QDir(ws->root).relativeFilePath(abs);if(!rel.startsWith("../")&&QFileInfo(abs).isFile())open(rel);};
         e->load(ws->root+"/"+path, readText(data), deleted);
         tabs->setCurrentIndex(tabs->addTab(e, projectIcon(path,false), QFileInfo(path).fileName()));
+        e->applyShortcuts();
         tabs->setTabToolTip(tabs->indexOf(e), path);
         connect(e->code, &QsciScintilla::modificationChanged, this, [this, e](bool dirty) {
             if (docs.contains(e)) {
@@ -463,11 +585,55 @@ class Window : public QMainWindow {
     }
 
   private:
+    QAction* command(const QString& id)const{for(auto action:shortcuts::commands(const_cast<Window*>(this)))if(action->property("commandId")==id)return action;return nullptr;}
+    QTreeWidgetItem* treeNode(const QString& path)const{
+        return treeNodes.value(path);
+    }
+    bool nodeDirectory(const QString& path)const{
+        if(path.isEmpty())return true;
+        if(auto item=treeNode(path))return !item->data(0,Qt::UserRole).isValid();
+        return QFileInfo(QDir(ws->root).filePath(path)).isDir();
+    }
+    QString nodeFolder(const QString& path)const{auto folder=nodeDirectory(path)?path:QFileInfo(path).path();return folder=="."?QString{}:folder;}
+    QString gitTarget()const{
+        if(contextPath)return *contextPath;
+        if(treeTargetPreferred&&tree->currentItem())return tree->currentItem()->data(0,Qt::UserRole+1).toString();
+        if(auto editor=active();editor&&docs.contains(editor))return docs.value(editor).path;
+        return tree->currentItem()?tree->currentItem()->data(0,Qt::UserRole+1).toString():QString{};
+    }
+    bool saveGitDrafts(const QString& operation,const QString& path=QString()){
+        QList<Editor*> pending;
+        for(auto editor:docs.keys())if(editor->code->isModified()&&(path.isEmpty()||docs[editor].path==path||docs[editor].path.startsWith(path+"/")))pending<<editor;
+        if(pending.isEmpty())return true;
+        QMessageBox prompt(QMessageBox::Question,operation,QString("有 %1 个文件尚未保存。保存后继续%2？").arg(pending.size()).arg(operation),QMessageBox::NoButton,this);
+        prompt.setOption(QMessageBox::Option::DontUseNativeDialog);
+        auto yes=prompt.addButton("保存并继续",QMessageBox::AcceptRole);auto cancel=prompt.addButton("取消",QMessageBox::RejectRole);prompt.setDefaultButton(cancel);
+        prompt.exec();if(prompt.clickedButton()!=yes)return false;
+        for(auto editor:pending)if(!save(editor))return false;
+        return true;
+    }
+    void updateGitActions(){
+        if(!ws||repoActions.isEmpty())return;
+        auto path=gitTarget();const bool repo=snapshot.gitRepository;
+        for(auto action:repoActions){
+            auto id=action->property("commandId").toString();bool enabled=repo;
+            if(id=="push"||id=="pull")enabled=repo&&!snapshot.branch.isEmpty()&&!snapshot.gitHead.isEmpty();
+            else if(id=="gitDiff")enabled=repo&&!path.isEmpty()&&!nodeDirectory(path)&&!snapshot.isIgnored(path);
+            else if(id=="gitHistory")enabled=repo&&!snapshot.gitHead.isEmpty()&&!snapshot.isIgnored(path);
+            else if(id=="stage")enabled=repo&&!snapshot.isIgnored(path);
+            else if(id=="unstage"){
+                enabled=false;
+                if(repo&&!snapshot.isIgnored(path))for(const auto& staged:snapshot.staged)if(path.isEmpty()||staged==path||staged.startsWith(path+"/")){enabled=true;break;}
+            }
+            action->setEnabled(enabled);
+        }
+    }
     Editor *active() const { return static_cast<Editor *>(tabs->currentWidget()); }
     void message(QString s) { statusBar()->showMessage(s, 6000); }
     void updateMode() {
         if (!ws)
             return;
+        updateGitActions();
         auto e = active();
         markdownActions->setVisible(e&&e->isMarkdown());
         if(e&&e->isMarkdown())markdownModeGroup->button(e->markdownMode())->setChecked(true);
@@ -481,7 +647,8 @@ class Window : public QMainWindow {
             mode->setText("  最近修改 · 只读");
             return;
         }
-        QString base = snapshot.head.startsWith("snapshot:") ? "手动快照"
+        QString base = e&&docs.value(e).compareGit ? "Git HEAD · "+snapshot.gitHead.left(8)
+                       : snapshot.head.startsWith("snapshot:") ? "手动快照"
                        : snapshot.head.isEmpty()             ? "本地工作区"
                                                              : "Git HEAD · " + snapshot.head.left(8);
         mode->setText("  " + base + (e ? "   /   " + docs[e].path : ""));
@@ -496,8 +663,11 @@ class Window : public QMainWindow {
             w->deleteLater();
         }
         docs.clear();
-        snapshot = {};pendingSavedColors.clear();
-        tree->clear();
+        snapshot = {};pendingSavedColors.clear();baselineRequests.clear();
+        branchButton->setText("读取branch…");branchButton->setEnabled(false);
+        branchMenu->setWorkspace(root);
+        projectTitle->setText(QFileInfo(root).fileName());projectTitle->setToolTip(root);
+        treeNodes.clear();tree->clear();
         if (!watcher.directories().isEmpty())
             watcher.removePaths(watcher.directories());
         if (!watcher.files().isEmpty())
@@ -509,9 +679,8 @@ class Window : public QMainWindow {
         updateMode();
         scan();
     }
-    void scan() {
-        if (scanning)
-            return;
+    void scan(bool urgent=false) {
+        if (scanning){if(urgent)rescanRequested=true;return;}
         scanning = true;
         auto owner = ws;
         auto watch = new QFutureWatcher<Snapshot>(this);
@@ -524,9 +693,16 @@ class Window : public QMainWindow {
                 return;
             }
             bool changed = next.paths != snapshot.paths || next.changes != snapshot.changes || next.ignored!=snapshot.ignored;
-            auto oldHead = snapshot.head;
+            if(rescanRequested){rescanRequested=false;QTimer::singleShot(0,this,[this]{scan();});}
+            auto oldHead = snapshot.head;auto oldGitHead=snapshot.gitHead;
             auto previousRevisions = std::move(snapshot.revisions);
             snapshot = std::move(next);
+            auto branch=snapshot.branch;
+            if(!branch.isEmpty()&&snapshot.gitHead.isEmpty())branch+="（尚无提交）";
+            if(branch.isEmpty()&&snapshot.gitRepository)branch=snapshot.gitHead.isEmpty()?"尚无提交":"游离 HEAD · "+snapshot.gitHead.left(8);
+            branchButton->setText(snapshot.gitRepository?branch:"未使用 Git");
+            branchButton->setToolTip(snapshot.gitRepository?"Git 分支 · "+branch:"当前项目没有 Git 仓库");
+            branchButton->setEnabled(snapshot.gitRepository);updateGitActions();
             for(auto it=pendingSavedColors.begin();it!=pendingSavedColors.end();)
                 if(snapshot.revisions.value(it.key())==it.value())it=pendingSavedColors.erase(it);else ++it;
             if (changed || tree->topLevelItemCount()==0)
@@ -536,7 +712,7 @@ class Window : public QMainWindow {
             for (auto e : docs.keys()) {
                 auto &d = docs[e];
                 if (previousRevisions.value(d.path) == snapshot.revisions.value(d.path) &&
-                    oldHead == snapshot.head)
+                    oldHead == snapshot.head && (!d.compareGit||oldGitHead==snapshot.gitHead))
                     continue;
                 auto abs = ws->root + "/" + d.path;
                 QFile f(abs);
@@ -570,7 +746,7 @@ class Window : public QMainWindow {
                     e->code->setCursorPosition(qMin(line, e->code->lines() - 1), col);
                     e->code->setFirstVisibleLine(first);
                     baseline(e);
-                } else if (oldHead != snapshot.head)
+                } else if (oldHead != snapshot.head || (d.compareGit&&oldGitHead!=snapshot.gitHead))
                     baseline(e);
             }
             refreshTreeColors();updateMode();
@@ -586,22 +762,24 @@ class Window : public QMainWindow {
         watch->setFuture(QtConcurrent::run([owner] { return owner->scan(); }));
     }
     void baseline(Editor *e) {
+        const auto request=++baselineRequests[e];
         auto d = docs.value(e);
-        if (d.deleted || snapshot.head.isEmpty()) {
+        auto head=d.compareGit?snapshot.gitHead:snapshot.head;
+        if(d.compareGit&&snapshot.gitRepository&&head.isEmpty()){e->setBaseline({});return;}
+        if ((d.deleted&&!d.compareGit) || head.isEmpty()) {
             e->clearBaseline();
             return;
         }
         auto owner = ws;
-        auto head = snapshot.head;
-        if (snapshot.changes.value(d.path) == 'A') {
+        if (d.compareGit?snapshot.gitAdded.contains(d.path):snapshot.changes.value(d.path)=='A') {
             e->setBaseline({});
             return;
         }
         auto w = new QFutureWatcher<std::optional<QByteArray>>(e);
-        connect(w, &QFutureWatcherBase::finished, e, [this, w, e, head, owner] {
+        connect(w, &QFutureWatcherBase::finished, e, [this, w, e, head, owner,request] {
             auto data = w->result();
             w->deleteLater();
-            if (ws == owner && head == snapshot.head) {
+            if (ws == owner && baselineRequests.value(e)==request) {
                 if (data)
                     e->setBaseline(readText(*data));
                 else {
@@ -634,7 +812,8 @@ class Window : public QMainWindow {
                 bool directory=child.isDir()&&!child.isSymLink();
                 auto node=new ProjectTreeItem(target,{child.fileName()});
                 node->setIcon(0,projectIcon(child.fileName(),directory));
-                node->setData(0,Qt::UserRole+1,relative);
+                node->setData(0,Qt::UserRole+1,relative);treeNodes.insert(relative,node);
+                node->setData(0,ProjectTreeItem::GitIgnoredRole,true);
                 node->setForeground(0,QColor(theme::gitIgnored));
                 node->setToolTip(0,"Git 已忽略 · "+relative);
                 if(directory)node->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
@@ -663,11 +842,11 @@ class Window : public QMainWindow {
         }
         bool rootSelected=tree->currentItem() && tree->currentItem()==tree->topLevelItem(0);
         tree->setUpdatesEnabled(false);
-        tree->clear();
+        treeNodes.clear();tree->clear();
         auto name=QFileInfo(ws->root).fileName();
         if(name.isEmpty())name=QDir::toNativeSeparators(ws->root);
         auto project=new ProjectTreeItem(tree,{name});
-        project->setData(0,Qt::UserRole+1,QString{});
+        project->setData(0,Qt::UserRole+1,QString{});treeNodes.insert(QString{},project);
         project->setIcon(0,projectIcon(name,true));
         project->setToolTip(0,QDir::toNativeSeparators(ws->root));
         auto font=project->font(0);font.setWeight(QFont::DemiBold);project->setFont(0,font);
@@ -693,7 +872,8 @@ class Window : public QMainWindow {
                 if (!item) {
                     item = new ProjectTreeItem(parent, {parts[i]});
                     item->setIcon(0, projectIcon(parts[i], !file));
-                    item->setData(0, Qt::UserRole + 1, key);
+                    item->setData(0, Qt::UserRole + 1, key);treeNodes.insert(key,item);
+                    item->setData(0, ProjectTreeItem::GitIgnoredRole, snapshot.isIgnored(key));
                     if (file) {
                         item->setData(0, Qt::UserRole, p);
                         item->setForeground(0, statusColor(c == 'A' || c == 'D' || c == ' ' ? c : 'M'));
@@ -844,8 +1024,8 @@ class Window : public QMainWindow {
             }
         return true;
     }
-    void history(bool file) {
-        auto path = file ? docs.value(active()).path : QString();
+    void history(bool file,const QString& explicitPath=QString()) {
+        auto path = !explicitPath.isNull()?explicitPath:file?docs.value(active()).path:QString();
         QDialog dlg(this);
         dlg.setWindowTitle("最近修改 · 72 小时");
         dlg.resize(690, 430);
@@ -917,6 +1097,7 @@ class Window : public QMainWindow {
                 e->load(ws->root+"/"+path, readText(r.after), true);
                 e->setBaseline(readText(r.before));
                 tabs->setCurrentIndex(tabs->addTab(e, projectIcon(path,false), "历史 · " + QFileInfo(path).fileName()));
+                e->applyShortcuts();
                 dlg.accept();
             });
             w->setFuture(QtConcurrent::run([owner, id] { return owner->record(id); }));
@@ -991,7 +1172,7 @@ class Window : public QMainWindow {
     }
     QFileSystemWatcher watcher;
     QTimer wake, poll;
-    bool scanning = false, welcomePending = true;
+    bool scanning = false, welcomePending = true,rescanRequested=false;
     quint64 treeGeneration=0;
     Snapshot snapshot;
     QHash<QString,QByteArray> pendingSavedColors;
@@ -1004,7 +1185,11 @@ class Window : public QMainWindow {
     QMenu *extensions;
     QWidget* markdownActions;
     QButtonGroup* markdownModeGroup;
-    QList<QAction*> reviewActions;
+    QList<QAction*> reviewActions,repoActions;
+    std::optional<QString> contextPath;
+    bool treeTargetPreferred=false;
+    QHash<QString,QTreeWidgetItem*> treeNodes;
+    QHash<Editor*,quint64> baselineRequests;
     QString lastFind;
 };
 } // namespace
@@ -1028,6 +1213,79 @@ int main(int argc, char **argv) {
                 return;
             }
             w.open("DESIGN.md");
+            if(argc>4&&QString::fromLocal8Bit(argv[4])=="commit"){
+                QTimer capture;capture.setInterval(100);int attempts=0;
+                QObject::connect(&capture,&QTimer::timeout,&w,[&]{
+                    auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!dialog||dialog->objectName()!="commitDialog")return;
+                    auto comparison=dialog->findChild<QWidget*>("commitComparison");
+                    if((!comparison||!comparison->isVisible())&&++attempts<100)return;
+                    capture.stop();dialog->grab().save(QString::fromLocal8Bit(argv[3]));
+                    QTimer::singleShot(150,dialog,[&,dialog]{
+                        QTimer::singleShot(150,dialog,[&,dialog]{
+                            auto builder=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                            if(!builder||builder->objectName()!="commitMessageBuilder"){dialog->reject();return;}
+                            builder->findChild<QLineEdit*>("commitSummary")->setText("add selectable commit files");
+                            builder->findChild<QComboBox*>("commitScope")->setCurrentText("git");
+                            builder->findChild<QPlainTextEdit*>("commitBody")->setPlainText("Preview the selected changes before committing.");
+                            builder->findChild<QLineEdit*>("commitIssues")->setText("123");
+                            builder->grab().save(QString::fromLocal8Bit(argv[3])+".builder.png");
+                            builder->reject();QTimer::singleShot(0,dialog,&QDialog::reject);
+                        });
+                        dialog->findChild<QToolButton*>("commitCompose")->click();
+                    });
+                });
+                capture.start();gitui::commit(&w,root);capture.stop();app.exit(0);return;
+            }
+            if(argc>4&&QString::fromLocal8Bit(argv[4])=="branches"){
+                w.grab().save(QString::fromLocal8Bit(argv[3]));
+                w.branchMenu->popup(w.branchButton->mapToGlobal(QPoint(0,w.branchButton->height())));
+                QTimer::singleShot(250,&app,[&]{
+                    w.branchMenu->grab().save(QString::fromLocal8Bit(argv[3])+".menu.png");
+                    QMenu* local=nullptr;for(auto action:w.branchMenu->actions())if(action->text()=="Local")local=action->menu();
+                    if(local){local->popup(w.branchMenu->mapToGlobal(QPoint(w.branchMenu->width()-2,w.branchMenu->height()-45)));
+                        local->grab().save(QString::fromLocal8Bit(argv[3])+".local.png");local->close();}
+                    w.branchMenu->close();app.exit(0);
+                });return;
+            }
+            if(argc>4&&QString::fromLocal8Bit(argv[4])=="projectcontext"){
+                for(auto action:shortcuts::commands(&w))if(action->property("commandGroup")=="Git"&&action->property("commandId").toString().isEmpty()){app.exit(12);return;}
+                for(auto path:{QString{},QString("apps"),QString("apps/desktop/main.cpp"),QString(".idea")}){
+                    std::unique_ptr<QMenu> menu(w.createProjectMenu(path));
+                    if(menu->actions().isEmpty()){app.exit(13);return;}
+                    if(path.isEmpty()&&!QStringList{"展开","收起"}.contains(menu->actions().first()->text())){app.exit(14);return;}
+                    if(path.endsWith(".cpp")&&menu->actions().first()->text()!="打开"){app.exit(15);return;}
+                }
+                auto path=argc>5?QString::fromLocal8Bit(argv[5]):QString("apps/desktop/main.cpp");
+                QTreeWidgetItem* selected=nullptr;
+                for(QTreeWidgetItemIterator it(w.tree);*it;++it)if((*it)->data(0,Qt::UserRole+1).toString()==path){selected=*it;break;}
+                if(!selected){app.exit(16);return;}
+                for(auto parent=selected->parent();parent;parent=parent->parent())parent->setExpanded(true);
+                w.tree->setCurrentItem(selected);w.tree->scrollToItem(selected);
+                QTimer::singleShot(100,&app,[&]{
+                    auto menu=qobject_cast<QMenu*>(QApplication::activePopupWidget());if(!menu){app.exit(17);return;}
+                    menu->grab().save(QString::fromLocal8Bit(argv[3]));
+                    QMenu* git=nullptr;for(auto action:menu->actions())if(action->text()=="Git")git=action->menu();
+                    if(!git){menu->close();return;}
+                    git->popup(menu->mapToGlobal(QPoint(menu->width()-2,menu->height()/2)));
+                    QTimer::singleShot(100,git,[&,git,menu]{git->grab().save(QString::fromLocal8Bit(argv[3])+".git.png");git->close();menu->close();});
+                });
+                w.showProjectContext(path,w.tree->viewport()->mapToGlobal(w.tree->visualItemRect(selected).center()));app.exit(0);return;
+            }
+            if(argc>4&&QString::fromLocal8Bit(argv[4])=="settings"){
+                QTimer::singleShot(200,&w,[&]{
+                    auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if(!dialog){app.exit(9);return;}
+                    dialog->grab().save(QString::fromLocal8Bit(argv[3]));
+                    for(auto nav:dialog->findChildren<QListWidget*>())if(nav->count()==3){nav->setCurrentRow(2);break;}
+                    QTimer::singleShot(150,dialog,[&,dialog]{
+                        dialog->grab().save(QString::fromLocal8Bit(argv[3])+".shortcuts.png");
+                        for(auto input:dialog->findChildren<QLineEdit*>())if(input->placeholderText()=="筛选操作")input->setText("大写");
+                        dialog->grab().save(QString::fromLocal8Bit(argv[3])+".case.png");dialog->reject();
+                    });
+                });
+                for(auto action:shortcuts::commands(&w))if(action->property("commandId")=="settings"){action->trigger();break;}
+            }
             if(argc>4&&QString::fromLocal8Bit(argv[4])=="search"){
                 for(auto action:w.findChildren<QAction*>())if(action->text()=="在文件中查找…"){action->trigger();break;}
                 if(argc>3)QApplication::activeWindow()->grab().save(QString::fromLocal8Bit(argv[3]));

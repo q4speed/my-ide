@@ -66,6 +66,14 @@ Snapshot Workspace::scan() {
     bool repo = code == 0;
     QStringList paths;
     if (repo) {
+        result.gitRepository=true;
+        result.branch=QString::fromUtf8(runGit(root,{"symbolic-ref","--quiet","--short","HEAD"},code)).trimmed();
+        result.head = QString::fromLatin1(runGit(root, {"rev-parse", "--verify", "HEAD"}, code)).trimmed();
+        if (code)
+            result.head.clear();
+        result.gitHead=result.head;
+        result.staged=QSet<QString>();
+        for(const auto& path:pathsFromGit(runGit(root,{"diff","--cached","--name-only","--relative","--no-renames","-z","--","."},code)))result.staged.insert(path);
         paths = pathsFromGit(
             runGit(root, {"ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "."}, code));
         if (code) {
@@ -79,9 +87,6 @@ Snapshot Workspace::scan() {
             result.ignored.insert(path);
             if(directory)result.directories.insert(path);
         }
-        result.head = QString::fromLatin1(runGit(root, {"rev-parse", "--verify", "HEAD"}, code)).trimmed();
-        if (code)
-            result.head.clear();
         if (!result.head.isEmpty()) {
             auto fields = runGit(root,
                                  {"diff", "--no-ext-diff", "--relative", "--name-status", "--no-renames",
@@ -92,11 +97,12 @@ Snapshot Workspace::scan() {
                 for (int i = 0; i + 1 < fields.size() && !fields[i].isEmpty(); i += 2) {
                     auto path = QString::fromUtf8(fields[i + 1]);
                     result.changes[path] = fields[i][0];
+                    if(fields[i][0]=='A')result.gitAdded.insert(path);
                     paths << path;
                 }
             for (auto &p : pathsFromGit(
                      runGit(root, {"ls-files", "--others", "--exclude-standard", "-z", "--", "."}, code)))
-                result.changes[p] = 'A';
+                {result.changes[p] = 'A';result.gitAdded.insert(p);}
         }
     } else {
         QList<QString> dirs{root};
