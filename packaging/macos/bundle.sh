@@ -16,6 +16,7 @@ cp LICENSE "$resources/licenses/SampleIDE-GPL-3.0.txt"
 cp "$qsci/LICENSE" "$resources/licenses/QScintilla-GPL-3.0.txt"
 cp "$qt/sbom.spdx.json" "$resources/licenses/qtbase-sbom.spdx.json"
 ditto examples "$resources/examples"
+ditto build/debug "$resources/debug"
 "$qt/bin/macdeployqt" "$app" -always-overwrite -verbose=1 > "$stage/deploy.log" 2>&1
 if grep -q '^ERROR:' "$stage/deploy.log"; then cat "$stage/deploy.log"; exit 1; fi
 codesign --force --deep --sign - "$app"

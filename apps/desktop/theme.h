@@ -11,6 +11,7 @@ inline constexpr auto border = "#38414d";
 inline constexpr auto text = "#e0e5ec";
 inline constexpr auto muted = "#939eab";
 inline constexpr auto accent = "#7199cf";
+inline constexpr auto stop = "#d98a86";
 inline constexpr auto gitIgnored = "#caa171";
 inline constexpr auto diffModified = "#719fe4";
 inline constexpr auto diffAdded = "#73ba87";

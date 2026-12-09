@@ -1,19 +1,26 @@
 #pragma once
 #include "debugsession.h"
+#include "launchtypes.h"
 #include <QProcess>
 #include <QtWidgets>
 
 class Console : public QWidget {
   public:
     explicit Console(QWidget *parent = nullptr);
-    void launch(const QString &root, const QString &title, const QString &program, QStringList args);
+    QProcess *launch(const QString &root, const QString &title, const QString &program, QStringList args,
+                     QProcessEnvironment environment = {});
+    void start(const launches::Config &, const launches::Plan &);
+    void restartCurrent();
+    bool canRestart() const;
+    bool canStopConfiguration(const QString &) const;
+    bool canRestartConfiguration(const QString &) const;
+    void stopConfiguration(const QString &);
+    void restartConfiguration(const QString &);
     void refreshGitLog();
-    void showGitLog(const QString& root,const QString& path={});
-    void run(const QString &root);
+    void showGitLog(const QString &root, const QString &path = {});
     void terminal(const QString &root);
-    void debug(const QString &root, const QString &file);
     bool canStop() const;
-    bool hasRunningSessions()const;
+    bool hasRunningSessions() const;
     void stop();
     void toggleBreakpoint(const QString &path, int line);
     QList<int> breakpointLines(const QString &path) const { return breakpoints.value(path); }
@@ -25,5 +32,12 @@ class Console : public QWidget {
     QHash<QWidget *, DebugSession *> debuggers;
     QHash<QString, QList<int>> breakpoints;
     QHash<QWidget *, QProcess *> sessions;
+    QHash<QString, QList<QPointer<QProcess>>> runningConfigs;
+    QHash<QProcess *, QPointer<QWidget>> runPages;
+    QHash<QWidget *, QPair<launches::Config, launches::Plan>> plans;
+    QProcess *startDebug(const launches::Config &, const launches::Plan &);
     void stopProcess(QProcess *);
+    void addSessionControls(QWidget *, QVBoxLayout *, QPlainTextEdit *, QProcess *);
+    void refreshSessionControls(QWidget *);
+    void sizeNewPanel(bool opening);
 };

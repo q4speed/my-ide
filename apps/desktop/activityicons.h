@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <QtWidgets>
-enum class Activity { Files, Search, History, Run, Settings, Previous, Next, Original, Split, ExpandAll, CollapseAll, Source, Preview, Branch, Refresh, CommitMessage };
+#include "theme.h"
+enum class Activity { Files, Search, History, Run, Settings, Previous, Next, Original, Split, ExpandAll, CollapseAll, Source, Preview, Branch, Refresh, CommitMessage, Debug, Stop, Continue, StepOver, Clear };
 inline QIcon activityIcon(Activity kind) {
     QPixmap pix(48, 48);
     pix.fill(Qt::transparent);
@@ -31,6 +32,21 @@ inline QIcon activityIcon(Activity kind) {
         p.drawPolyline(QPolygonF{{2, 9}, {4, 13}, {8, 10}});
         p.drawPolyline(QPolygonF{{12, 7}, {12, 12}, {16, 14}});
         break;
+    case Activity::Debug:
+        p.drawRoundedRect(QRectF(7,6,10,13),4,4);p.drawLine(QPointF(9,3),QPointF(11,6));p.drawLine(QPointF(15,3),QPointF(13,6));
+        for(int y:{8,12,16}){p.drawLine(QPointF(3,y),QPointF(7,y+1));p.drawLine(QPointF(17,y+1),QPointF(21,y));}break;
+    case Activity::Continue:
+        p.drawLine(5,5,5,19);p.drawPolygon(QPolygonF{{9,5},{20,12},{9,19}});break;
+    case Activity::StepOver:
+        p.drawArc(QRectF(5,4,14,12),0,180*16);
+        p.drawPolyline(QPolygonF{{16,8},{19,11},{22,8}});
+        p.drawLine(6,18,18,18);break;
+    case Activity::Clear:
+        p.drawLine(5,6,19,6);p.drawLine(9,3,15,3);
+        p.drawRoundedRect(QRectF(7,6,10,15),1.5,1.5);p.drawLine(10,10,10,17);p.drawLine(14,10,14,17);break;
+    case Activity::Stop:
+        p.setPen(QPen(QColor(theme::stop),1.55,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.drawRoundedRect(QRectF(6,6,12,12),1.5,1.5);break;
     case Activity::Run:
         p.drawPolygon(QPolygonF{{6, 4}, {20, 12}, {6, 20}});
         break;

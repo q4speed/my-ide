@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "debugsession.h"
+#include "launchtypes.h"
 #include <cstdio>
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    if (argc != 2)
+    if (argc < 2)
         return 2;
     QTemporaryDir workspace;
     QString path = workspace.filePath("session.py");
@@ -41,6 +42,7 @@ int main(int argc, char **argv) {
         debug.stop();
         app.exit(3);
     });
+    if(argc>2){launches::Config c;c.type="builtin.python";c.options={{"interpreter",QString::fromLocal8Bit(argv[1])},{"targetKind","script"},{"target",path}};auto plan=launches::Registry{}.resolve(workspace.path(),c,true);if(!plan.error.isEmpty()){qCritical()<<plan.error;return 5;}debug.startConfigured(plan.program,plan.arguments,plan.cwd,plan.adapterId,plan.debugArguments,plan.environment);}else
     debug.start(QString::fromLocal8Bit(argv[1]), {"-m", "debugpy.adapter"}, workspace.path(), path, "python");
     return app.exec();
 }

@@ -170,6 +170,7 @@ Editor::Editor() {
     code->setMarginType(2,QsciScintilla::SymbolMargin);
     code->setMarginMarkerMask(2,1<<2);code->setMarginWidth(2,8);
     code->setMarginSensitivity(1, true);
+    runGutter=new RunGutter(code);runGutter->activate=[this](launches::Entry entry,launches::EntryAction action){if(runEntry)runEntry(entry,action);};
     configureChangeMarkers();
     for(auto [id,color]:{std::pair{3,theme::diffModifiedBackground},std::pair{6,theme::diffAddedBackground}}){
         code->markerDefine(QsciScintilla::Background,id);code->setMarkerBackgroundColor(QColor(color),id);
@@ -325,12 +326,13 @@ void Editor::applyFont() {
     if(markdown&&markdownPreview->isVisible())updateMarkdown();
     paintHunks();
 }
-void Editor::refreshLanguages() { highlight(languagePath);configureOriginalStyles();paintHunks(); }
+void Editor::refreshLanguages() { highlight(languagePath);configureOriginalStyles();paintHunks();runGutter->setFile(runEntry?languagePath:QString{}); }
 void Editor::load(const QString &path, const QString &text, bool ro,bool allowMarkdown) {
     clearBaseline();
     highlight(path);
     applyFont();
     code->setText(text);
+    runGutter->setFile(runEntry?path:QString{});
     code->setModified(false);
     code->setReadOnly(ro);
     auto ext=QFileInfo(path).suffix().toLower();

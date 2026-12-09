@@ -2,6 +2,7 @@
 #include "comparison.h"
 #include "scrollmapping.h"
 #include "latesttask.h"
+#include "rungutter.h"
 #include <Qsci/qsciscintilla.h>
 #include <QtWidgets>
 #include <optional>
@@ -15,6 +16,7 @@ protected:
 public:
     QsciScintilla *code;
     std::function<void(QString)> openLocal;
+    std::function<void(launches::Entry,launches::EntryAction)> runEntry;
     std::function<void()> viewChanged;
     std::function<void(QString)> syntaxDiagnostic;
     bool hasChanges()const{return !hunks.isEmpty();}
@@ -34,6 +36,7 @@ public:
     void toggleSideBySide();
 
   private:
+    RunGutter* runGutter;
     QWidget* sourcePane;
     QSplitter* markdownSplit;
     QTextBrowser* markdownPreview;

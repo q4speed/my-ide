@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "../support/Modal.h"
+#include "projecthost.h"
+#include "theme.h"
+#include <QtTest>
+#include <stdexcept>
+void check(bool value, const char *message) {
+    if (!value)
+        throw std::runtime_error(message);
+}
+struct State {
+    bool allow = true, running = true;
+    int projectChecks = 0, exitChecks = 0, stops = 0;
+};
+int main(int argc, char **argv) {
+    QApplication app(argc, argv);
+    app.setQuitOnLastWindowClosed(false);
+    app.setPalette(theme::palette());
+    app.setStyleSheet(theme::stylesheet());
+    QTemporaryDir root, settings;
+    QCoreApplication::setOrganizationName("SimpleIDE.CloseScopeTest");
+    QStandardPaths::setTestModeEnabled(true);
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, settings.path());
+    QHash<QString, std::shared_ptr<State>> states;
+    auto factory = [&](QString path, QWidget *parent) {
+        auto state = std::make_shared<State>();
+        states[path] = state;
+        auto view = new QWidget(parent);
+        view->setWindowTitle(path);
+        return ProjectHost::Page{view,
+                                 nullptr,
+                                 [state] {
+                                     ++state->projectChecks;
+                                     return state->allow;
+                                 },
+                                 [state] {
+                                     ++state->stops;
+                                     state->running = false;
+                                 },
+                                 {},
+                                 [state] {
+                                     ++state->exitChecks;
+                                     return state->allow;
+                                 },
+                                 [state] { return state->running; }};
+    };
+    auto a = root.filePath("a"), b = root.filePath("b");
+    QDir().mkpath(a);
+    QDir().mkpath(b);
+    a = QFileInfo(a).canonicalFilePath();
+    b = QFileInfo(b).canonicalFilePath();
+    int prompts = 0;
+    auto answer = [&](QMessageBox::StandardButton choice) {
+        whenModal("confirmApplicationExit", [&, choice] {
+            auto box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+            check(box && box->objectName() == "confirmApplicationExit", "application-specific dialog");
+            check(box->text().contains("所有项目") && box->text().contains("确认退出"),
+                  "application-specific scope");
+            check(box->button(QMessageBox::Yes)->text() == "退出应用" &&
+                      box->button(QMessageBox::Cancel)->text() == "取消",
+                  "explicit action labels");
+            check(box->defaultButton() == box->button(QMessageBox::Cancel), "cancel remains default");
+            if (argc > 1 && prompts == 0) box->grab().save(QString::fromLocal8Bit(argv[1]));
+            ++prompts;
+            box->button(choice)->click();
+        });
+    };
+    try {
+        ProjectHost host(factory);
+        host.openProject(a);
+        host.openProject(b);
+        host.show();
+        auto first = states[a], second = states[b];
+        answer(QMessageBox::Cancel);
+        check(!host.close() && prompts == 1, "application cancel");
+        check(first->stops == 0 && second->stops == 0 && first->exitChecks == 0 && second->exitChecks == 0,
+              "cancel stops nothing and preserves project context");
+        first->allow = false;
+        answer(QMessageBox::Yes);
+        check(!host.close() && prompts == 2 && first->stops == 0 && second->stops == 0,
+              "draft cancel after exit confirmation stops nothing");
+        first->allow = true;
+        second->allow = false;
+        answer(QMessageBox::Yes);
+        check(!host.close() && prompts == 3 && first->stops == 0 && second->stops == 0,
+              "later project guard cannot partially stop earlier projects");
+        second->allow = true;
+        answer(QMessageBox::Yes);
+        check(host.close() && prompts == 4 && first->stops == 1 && second->stops == 1,
+              "one application confirmation then stop all");
+        check(first->projectChecks == 0 && second->projectChecks == 0,
+              "application exit never repeats project task confirmations");
+        ProjectHost singleScope(factory);
+        singleScope.openProject(a);
+        singleScope.openProject(b);
+        singleScope.show();
+        first = states[a];
+        second = states[b];
+        check(singleScope.closeProject(0) && singleScope.projectCount() == 1, "close one project");
+        check(first->projectChecks == 1 && first->exitChecks == 0 && first->stops == 1 && second->stops == 0,
+              "project close scope affects only requested project");
+        second->allow = false;
+        check(!singleScope.closeProject(0) && second->stops == 0, "last project cancel uses project guard");
+        second->allow = true;
+        check(singleScope.closeProject(0) && second->projectChecks == 2 && second->exitChecks == 0 &&
+                  second->stops == 1,
+              "closing last project retains project intent");
+        check(prompts == 4, "no application prompts when closing project tabs");
+        ProjectHost oneProjectExit(factory);
+        oneProjectExit.openProject(a);
+        oneProjectExit.show();
+        answer(QMessageBox::Yes);
+        check(oneProjectExit.close() && prompts == 5 && states[a]->projectChecks == 0 && states[a]->exitChecks == 1,
+              "window close with a single project still means application exit");
+        ProjectHost noTasks(factory);
+        noTasks.openProject(a);
+        states[a]->running = false;
+        noTasks.show();
+        check(noTasks.close() && states[a]->exitChecks == 1,
+              "no-task exit still checks drafts without extra confirmation");
+        return 0;
+    } catch (const std::exception &e) {
+        qCritical() << e.what();
+        return 1;
+    }
+}

@@ -22,7 +22,7 @@ int main(int argc, char **argv) {
             auto page=new ProjectWindow(path,parent);
             page->openProjectRequested=[&](const QString& target){shell->openProject(target);};
             page->closeProjectRequested=[&,path]{shell->closeProject(shell->projectPaths().indexOf(path));};
-            return ProjectHost::Page{page,page->menuBar(),[page]{return page->confirmProjectClose();},[page]{page->stopProject();},[page](bool active,const QStringList& paths){page->setSessionActive(active,paths);}};
+            return ProjectHost::Page{page,page->menuBar(),[page]{return page->confirmProjectClose();},[page]{page->stopProject();},[page](bool active,const QStringList& paths){page->setSessionActive(active,paths);},[page]{return page->prepareApplicationExit();},[page]{return page->hasRunningTasks();}};
         });shell=&host;host.restore(root);host.show();
         if(smokeMode=="projecttabsview"){
             if(argc>5)host.openProject(QString::fromLocal8Bit(argv[5]));

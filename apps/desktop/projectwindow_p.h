@@ -5,6 +5,7 @@
 #include "asynctasks.h"
 #include "backgroundwait.h"
 #include "console.h"
+#include "runcontroller.h"
 #include "documentservice.h"
 #include "draft.h"
 #include "editor.h"
@@ -37,6 +38,8 @@ class ProjectWindow : public QMainWindow {
   public:
     explicit ProjectWindow(const QString &root, QWidget *parent = nullptr);
     bool confirmProjectClose();
+    bool prepareApplicationExit();
+    bool hasRunningTasks() const;
     void stopProject();
     ~ProjectWindow() override;
     void setSessionActive(bool active, const QStringList &opened);
@@ -88,7 +91,7 @@ class ProjectWindow : public QMainWindow {
     QString lastExtensionError;
     QFileSystemWatcher watcher;
     QTimer wake, poll;
-    bool scanning = false, welcomePending = true, rescanRequested = false;
+    bool scanning = false, rescanRequested = false;
     quint64 treeGeneration = 0;
     std::shared_ptr<std::atomic_bool> scanCancellation = std::make_shared<std::atomic_bool>(false);
     Snapshot snapshot;
@@ -99,6 +102,7 @@ class ProjectWindow : public QMainWindow {
     QAction *searchAction = nullptr;
     SearchPanel *searchPanel;
     Console *console;
+    RunController* runController=nullptr;
     QMenu *extensions;
     QWidget *markdownActions;
     QButtonGroup *markdownModeGroup;

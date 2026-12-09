@@ -104,8 +104,8 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
         if (gitui::stagePath(this, ws->root, gitTarget(), true))
             scan(true);
     });
-    auto gitHistory =
-        gitMenu->addAction("log…", this, [this] { console->showGitLog(ws->root,contextPath.value_or(QString{})); });
+    auto gitHistory = gitMenu->addAction(
+        "log…", this, [this] { console->showGitLog(ws->root, contextPath.value_or(QString{})); });
     auto gitDiff = gitMenu->addAction("diff HEAD", this, [this] {
         auto path = gitTarget();
         if (path.isEmpty() || nodeDirectory(path))
@@ -155,18 +155,41 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
         [this] { return saveGitDrafts("switch"); }, [this] { scan(true); });
     branchButton->setMenu(branchMenu);
     projectBar->addWidget(branchButton);
-    auto run = runMenu->addAction("运行…", this, [this] {
-        if (canRun())
-            console->run(ws->root);
-    });
-    auto stop = runMenu->addAction("停止", this, [this] { console->stop(); });
+    runController = new RunController(this);
+    runController->beforeRun = [this] { return canRun(); };
+    runController->execute = [this](const launches::Config &config, const launches::Plan &plan) {
+        console->start(config, plan);
+    };
+    auto run = runMenu->addAction("Run", this, [this] { runController->run(); });
+    auto editRun = runMenu->addAction("Edit Configurations…", this, [this] { runController->edit(); });
+    shortcuts::bind(editRun, "runConfigurations", "运行");
+    addAction(editRun);
+    auto stop =
+        runMenu->addAction("停止", this, [this] { console->stopConfiguration(runController->selectedId()); });
     auto openTerminal = runMenu->addAction("打开终端", this, [this] {
         console->terminal(contextPath ? QDir(ws->root).filePath(nodeFolder(*contextPath)) : ws->root);
     });
-    auto startDebug = runMenu->addAction("启动调试…", this, [this] {
-        if (canRun())
-            console->debug(ws->root, ws->root + "/" + docs.value(active()).path);
-    });
+    auto startDebug = runMenu->addAction("Debug", this, [this] { runController->run(true); });
+    auto restart = runMenu->addAction("Restart", this,
+                                      [this] { console->restartConfiguration(runController->selectedId()); });
+    shortcuts::bind(restart, "restart", "运行");
+    addAction(restart);
+    auto runSpacer = new QWidget;
+    runSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    projectBar->addWidget(runSpacer);
+    projectBar->addWidget(runController->selector());
+    run->setIcon(activityIcon(Activity::Run));
+    startDebug->setIcon(activityIcon(Activity::Debug));
+    restart->setIcon(activityIcon(Activity::Refresh));
+    stop->setIcon(activityIcon(Activity::Stop));
+    for (auto action : {run, startDebug, restart, stop})
+        projectBar->addAction(action);
+    runController->stateChanged = [this, run, startDebug] {
+        run->setEnabled(runController->canRun());
+        startDebug->setEnabled(runController->canDebug());
+        startDebug->setToolTip(
+            runController->canDebug() ? "Debug" : "所选类型未提供 Debug 能力，或当前文件不是可运行入口。");
+    };
     auto copyRelative = fileMenu->addAction("复制相对路径", this, [this] {
         QApplication::clipboard()->setText(gitTarget().isEmpty() ? "." : gitTarget());
     });
@@ -291,9 +314,10 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     recent->setIcon(activityIcon(Activity::History));
     bar->addAction(recent);
     gitHistory->setIcon(activityIcon(Activity::Branch));
-    gitHistory->setToolTip("Git log");bar->addAction(gitHistory);
+    gitHistory->setToolTip("Git log");
+    bar->addAction(gitHistory);
     run->setIcon(activityIcon(Activity::Run));
-    bar->addAction(run);
+
     auto spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     bar->addWidget(spacer);
@@ -384,7 +408,10 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     stop->setEnabled(false);
     auto syncStop = new QTimer(this);
     syncStop->setInterval(300);
-    connect(syncStop, &QTimer::timeout, this, [this, stop] { stop->setEnabled(console->canStop()); });
+    connect(syncStop, &QTimer::timeout, this, [this, stop, restart] {
+        stop->setEnabled(console->canStopConfiguration(runController->selectedId()));
+        restart->setEnabled(console->canRestartConfiguration(runController->selectedId()));
+    });
     syncStop->start();
     v->addWidget(console);
     v->setStretchFactor(0, 4);
@@ -393,8 +420,9 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
         auto rel = QDir(ws->root).relativeFilePath(path);
         if (!rel.startsWith("../") && QFileInfo::exists(path)) {
             open(rel);
-            if (active()){
-                if(line>0)active()->code->setCursorPosition(line - 1, 0);
+            if (active()) {
+                if (line > 0)
+                    active()->code->setCursorPosition(line - 1, 0);
                 active()->code->setFocus(Qt::OtherFocusReason);
             }
         }

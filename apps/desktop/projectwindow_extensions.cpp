@@ -98,32 +98,38 @@ void ProjectWindow::rebuildExtensions(bool force) {
     pluginVersion = plugins::registry().generation();
     extensions->clear();
     extensions->addAction("加载扩展目录…", this, [this] {
-        auto directory = QFileDialog::getExistingDirectory(this, "选择受信任的命令插件或语言包");
+        auto directory = QFileDialog::getExistingDirectory(this, "选择命令插件、语言包或运行类型扩展");
         if (directory.isEmpty())
             return;
-        auto type =
-            QFileInfo::exists(directory + "/language.json") ? QString("languages") : QString("plugins");
+        auto type = QFileInfo::exists(directory + "/launch.json")     ? QString("launchProviders")
+                    : QFileInfo::exists(directory + "/language.json") ? QString("languages")
+                                                                      : QString("plugins");
         auto list = QSettings().value(type).toStringList();
         if (!list.contains(directory))
             list << directory;
-        auto errors = type == "languages" ? languages::registry().reload(list, true)
-                                          : plugins::registry().reload(list, true);
+        auto errors = type == "launchProviders" ? launches::Registry(list).errors()
+                      : type == "languages"     ? languages::registry().reload(list, true)
+                                                : plugins::registry().reload(list, true);
         if (!errors.isEmpty()) {
             QMessageBox::warning(this, "扩展加载失败", errors.join("\n"));
             return;
         }
         QSettings().setValue(type, list);
         rebuildExtensions();
+        if (runController)
+            runController->refreshProviders();
         for (auto editor : docs.keys())
             editor->refreshLanguages();
     });
     extensions->addAction("刷新扩展", this, [this] {
         rebuildExtensions(true);
+        if (runController)
+            runController->refreshProviders();
         for (auto editor : docs.keys())
             editor->refreshLanguages();
     });
     auto remove = extensions->addMenu("移除扩展");
-    for (auto type : {QString("languages"), QString("plugins")})
+    for (auto type : {QString("languages"), QString("plugins"), QString("launchProviders")})
         for (auto directory : QSettings().value(type).toStringList()) {
             auto action = remove->addAction(QFileInfo(directory).fileName());
             action->setToolTip(directory);
@@ -132,6 +138,8 @@ void ProjectWindow::rebuildExtensions(bool force) {
                 list.removeAll(directory);
                 QSettings().setValue(type, list);
                 rebuildExtensions(true);
+                if (runController)
+                    runController->refreshProviders();
                 for (auto editor : docs.keys())
                     editor->refreshLanguages();
             });

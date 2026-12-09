@@ -30,3 +30,5 @@ python3 tools/plugin_dev.py examples/plugins sample.line-count/count --selection
 桌面 v1 限制：清单最多 256 KiB；包 ID、命令 ID 使用字母、数字、下划线、点和连字符，包 ID 不可重复；入口必须在包目录内。加载失败保留原有效注册，不部分替换。稳定快捷键 ID 为 `plugin/<包 ID>/<命令 ID>`。
 
 单次请求的选区最多 128 Ki 字符，JSON 输入最多 1 MiB；运行最多 10 秒，stdout 最多 256 KiB、stderr 最多 64 KiB，运行期间超量即停止。响应必须是含字符串 message 的 JSON 对象，message 最多 4096 字符，超限或解析失败进入系统消息。每项目最多 4 个执行或排队任务，工作池 2 线程，关闭项目取消任务并清理进程组。
+
+新增运行类型、配置字段和源码运行入口请使用独立的 [运行扩展 v1](LAUNCH_PROVIDERS.md)，示例位于 `examples/launchers/node-task`。

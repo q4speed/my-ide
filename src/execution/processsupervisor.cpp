@@ -43,7 +43,16 @@ class Managed final : public QProcess {
             poll();
         });
     }
-    ~Managed() override { force(); }
+    ~Managed() override {
+        // QProcess can emit finished while its base destructor reaps the child.
+        // Disconnect derived callbacks before the Managed vtable/lifetime ends.
+        timer.stop();
+        disconnect(this, nullptr, this, nullptr);
+        disconnect(&timer, nullptr, this, nullptr);
+        force();
+        if (state() != NotRunning)
+            waitForFinished(200);
+    }
     bool alive() const { return state() != NotRunning || group.alive(); }
     void force() { group.force(*this); }
     void requestStop(int ms, bool polite) {

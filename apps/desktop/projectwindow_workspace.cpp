@@ -148,7 +148,6 @@ void ProjectWindow::switchProject(const QString &path) {
 void ProjectWindow::openRoot(const QString &requested) {
     const auto root = recentprojects::normalized(requested);
     searchPanel->reset();
-    welcomePending = true;
     console->stopAll();
     while (tabs->count()) {
         auto w = tabs->widget(0);
@@ -177,6 +176,7 @@ void ProjectWindow::openRoot(const QString &requested) {
     scanCancellation->store(true);
     scanCancellation = std::make_shared<std::atomic_bool>(false);
     ws = std::make_shared<Workspace>(root);
+    runController->setProject(root);
     QSettings().setValue("workspace", ws->root);
     recentprojects::remember(ws->root);
     setWindowTitle(QFileInfo(root).fileName() + " — Sample IDE");
@@ -242,14 +242,7 @@ void ProjectWindow::scan(bool urgent) {
         }
         refreshTreeColors();
         updateMode();
-        if (welcomePending && !snapshot.paths.isEmpty()) {
-            welcomePending = false;
-            for (QString preferred : {"README.md", "DESIGN.md"})
-                if (snapshot.paths.contains(preferred)) {
-                    open(preferred);
-                    break;
-                }
-        }
+
     });
     auto token = scanCancellation;
     watch->setFuture(QtConcurrent::run([owner, token] { return owner->scan(token); }));

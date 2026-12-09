@@ -24,6 +24,7 @@ jobs:
           mkdir -p stage
           cp "build/Sample IDE.exe" LICENSE stage/
           cp -r examples stage/
+          cp -r build/debug stage/
           mkdir -p stage/licenses
           pacman -Qq | while read -r package; do
             pacman -Ql "$package" | awk '$2 ~ /\/share\/licenses\// && $2 !~ /\/$/ {print $2}' | while read -r license; do

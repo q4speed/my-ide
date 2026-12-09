@@ -8,6 +8,7 @@
 
 | 目录 / CMake 目标 | 职责与依赖 |
 |---|---|
+| `src/launch` / `ide_launch` | 配置值、内置/外部启动类型、脚本位置识别及本地/项目存储。依赖 execution 与 Qt Core。 |
 | `src/execution` / `ide_process` | 有界进程 I/O、取消、超时、进程组监督。仅 Qt Core；POSIX 进程组和 Windows Job Object 隐藏在实现内。 |
 | `src/git` / `ide_git_core` | Git 执行、提交快照与引用事务保护。依赖 execution，不依赖控件。 |
 | `src/documents` / `ide_documents` | UTF-8 编解码、原始字节、BOM/换行保留、有预期版本的原子保存。仅 Qt Core。 |
@@ -71,3 +72,5 @@ commit 使用临时 index 保存用户审阅的树。执行前核对 HEAD/index�
 运行 `./tools/check.sh` 执行依赖检查、构建及全部回归。设置 `IDE_BENCHMARK=1` 额外运行 1000 / 10000 / 30000 文件性能场景。性能场景输出 JSON，可比较界面心跳和峰值 RSS；20 ms 心跳不是输入延迟或 FPS，不设置容易受机器负载影响的绝对时间测试。
 
 长期回归覆盖提交竞态、hook 扩大提交、事务失败/旧令牌、缓存预算、编码与原子保存、外部重载保草稿、进程组/取消/输出上限、增量语法、单任务调度、插件契约，以及既有 UI 功能。发布前另跑 ASan/UBSan 和原生窗口检查。Windows 工作流仅 `workflow_dispatch` 手动触发；安装器版本从 CMake 统一生成。macOS 本地测试通过不能替代 Windows 原生运行验证。
+
+运行配置与第三方启动类型的真实契约见 [运行扩展 v1](LAUNCH_PROVIDERS.md)。配置界面、RunController 与 RunGutter 位于桌面适配层；Console 只执行已解析计划，不再判断 npm/Python 等类型。运行入口单独占用 Scintilla margin 3 / marker 8，不占用断点和 diff 的位置。

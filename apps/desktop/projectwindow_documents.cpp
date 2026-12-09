@@ -3,11 +3,22 @@
 bool ProjectWindow::confirmProjectClose() {
     if (!canClose())
         return false;
-    if (console->hasRunningSessions() || extensionTasks->activeCount())
-        return QMessageBox::question(
-                   this, "关闭项目", "关闭项目将停止此项目正在运行的程序、调试和扩展任务，是否继续？",
-                   QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes;
+    if (hasRunningTasks()) {
+        QMessageBox prompt(QMessageBox::Question, "关闭项目",
+                           "确认关闭此项目吗？\n此项目正在运行的程序、调试会话和扩展任务将停止。",
+                           QMessageBox::Yes | QMessageBox::Cancel, this);
+        prompt.button(QMessageBox::Yes)->setText("关闭项目");
+        prompt.button(QMessageBox::Cancel)->setText("取消");
+        prompt.setDefaultButton(QMessageBox::Cancel);
+        prompt.setEscapeButton(QMessageBox::Cancel);
+        return prompt.exec() == QMessageBox::Yes;
+    }
     return true;
+}
+
+bool ProjectWindow::prepareApplicationExit() { return canClose(); }
+bool ProjectWindow::hasRunningTasks() const {
+    return console->hasRunningSessions() || extensionTasks->activeCount();
 }
 
 ProjectWindow::~ProjectWindow() { scanCancellation->store(true); }
@@ -108,6 +119,7 @@ void ProjectWindow::open(const QString &path) {
         message("语法着色 · " + path + " · " + error, systemmessages::State::Warning);
     };
     e->viewChanged = [this] { updateMode(); };
+    e->runEntry=[this](launches::Entry entry,launches::EntryAction action){runController->entry(entry,action);};
     docs.insert(e, {path, data, !deleted, deleted, decoded.format.bom, decoded.format.crlf, false,
                     decoded.format.utf8});
     e->openLocal = [this](QString abs) {
@@ -199,6 +211,7 @@ void ProjectWindow::updateMode() {
         return;
     updateGitActions();
     auto e = active();
+    runController->setCurrentFile(e&&docs.contains(e)?QDir(ws->root).filePath(docs[e].path):QString{});
     markdownActions->setVisible(e && e->isMarkdown());
     if (e && e->isMarkdown())
         markdownModeGroup->button(e->markdownMode())->setChecked(true);

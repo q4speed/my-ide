@@ -6,7 +6,7 @@ int main(int argc, char **argv) {
     QCoreApplication::setApplicationName("Sample IDE");
     gitui::applyStyle(app);
     appearance::applyUiFont();
-    QString root = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QSettings().value("workspace").toString();
+    QString root = ProjectHost::startupProject(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{});
     if (root.isEmpty() || !QFileInfo(root).isDir())
         root = QFileDialog::getExistingDirectory(nullptr, "选择项目文件夹");
     if (root.isEmpty())
@@ -19,7 +19,8 @@ int main(int argc, char **argv) {
         return ProjectHost::Page{
             page, page->menuBar(), [page] { return page->confirmProjectClose(); },
             [page] { page->stopProject(); },
-            [page](bool active, const QStringList &paths) { page->setSessionActive(active, paths); }};
+            [page](bool active, const QStringList &paths) { page->setSessionActive(active, paths); },
+            [page] { return page->prepareApplicationExit(); }, [page] { return page->hasRunningTasks(); }};
     });
     shell = &host;
     host.restore(root);
