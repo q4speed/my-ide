@@ -90,10 +90,12 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     auto branches = gitMenu->addAction("branch…", this, [this] {
         branchMenu->popup(branchButton->mapToGlobal(QPoint(0, branchButton->height())));
     });
-    auto newBranch = gitMenu->addAction("switch -c…", this, [this] {
+    auto newBranch = gitMenu->addAction("New Branch…", this, [this] {
         if (gitui::createBranch(this, ws->root, [this] { return saveGitDrafts("switch"); }))
             scan(true);
     });
+    newBranch->setToolTip("git switch -c · 创建并切换到新分支");
+    newBranch->setProperty("branchCreate",true);
     gitMenu->addSeparator();
     auto stage = gitMenu->addAction("add", this, [this] {
         auto path = gitTarget();
