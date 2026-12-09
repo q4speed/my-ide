@@ -60,7 +60,9 @@ int main(int argc,char** argv){
         git(remote.path(),{"init","--bare"});git(work.path(),{"remote","add","origin",remote.path()});
         whenModal("gitPush",[]{
             auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());check(dialog&&dialog->objectName()=="gitPush","push review dialog");
-            for(auto button:dialog->findChild<QDialogButtonBox*>()->buttons())if(button->text()=="push"){button->click();return;}
+            auto submit=dialog->findChild<QPushButton*>("gitPushConfirm");
+            QElapsedTimer waiting;waiting.start();while(submit&&!submit->isEnabled()&&waiting.elapsed()<10000)QTest::qWait(20);
+            if(submit&&submit->isEnabled()){submit->click();return;}
             throw std::runtime_error("push button missing");
         });
         check(gitui::push(nullptr,work.path()),"push to local bare remote");

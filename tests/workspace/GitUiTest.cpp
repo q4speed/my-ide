@@ -156,7 +156,7 @@ int main(int argc, char **argv) {
     QObject::connect(&commitFlow,&QTimer::timeout,&app,[&]{
         auto dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());if(!dialog)return;
         if(dialog->objectName()=="gitPush"){
-            for(auto button:dialog->findChild<QDialogButtonBox*>()->buttons())if(button->text()=="push"){button->click();phase=3;return;}
+            for(auto button:dialog->findChild<QDialogButtonBox*>()->buttons())if(button->text()=="push"&&button->isEnabled()){button->click();phase=3;return;}
         }
         if(dialog->objectName()!="commitDialog")return;
         auto files=dialog->findChild<QTreeWidget*>("commitFiles");

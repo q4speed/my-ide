@@ -2,6 +2,7 @@
 #include "gitactions.h"
 #include "appearance.h"
 #include "gitadddialog.h"
+#include "pushdialog.h"
 #include "gitlogpanel.h"
 #include "gitquery.h"
 #include "processsupervisor.h"
@@ -84,79 +85,7 @@ bool gitui::fetch(QWidget *parent, const QString &root) {
     }
     return !runOperation(parent, root, "fetch", {"fetch", "--all"}).code;
 }
-bool gitui::push(QWidget *parent, const QString &root) {
-    auto branch = query(root, {"symbolic-ref", "--quiet", "--short", "HEAD"}).text();
-    auto head = query(root, {"rev-parse", "--verify", "HEAD"});
-    if (branch.isEmpty() || head.code) {
-        QMessageBox::information(parent, "push", "请先切换到有提交的本地分支。");
-        return false;
-    }
-    auto names = query(root, {"remote"}).text().split('\n', Qt::SkipEmptyParts);
-    if (names.isEmpty()) {
-        systemmessages::center().publish("Git", "push · 无远程地址", systemmessages::State::Warning,
-                                         "当前仓库没有配置 remote，push 未执行。", root);
-        QMessageBox::information(parent, "push",
-                                 "当前仓库没有配置远程地址，可在终端使用 git remote add 添加。");
-        return false;
-    }
-    QDialog dialog(parent);
-    dialog.setWindowTitle("push");
-    dialog.setObjectName("gitPush");
-    dialog.resize(520, 240);
-    QFormLayout layout(&dialog);
-    layout.setContentsMargins(24, 24, 24, 24);
-    layout.setSpacing(14);
-    QComboBox remotes;
-    remotes.setObjectName("gitPushRemote");
-    remotes.addItems(names);
-    layout.addRow("远程仓库", &remotes);
-    auto configured = query(root, {"config", "--get", "branch." + branch + ".remote"}).text();
-    auto selected = remotes.findText(configured.isEmpty() ? "origin" : configured);
-    if (selected >= 0)
-        remotes.setCurrentIndex(selected);
-    QLabel source(branch + " · " + head.text().left(8));
-    source.setWordWrap(true);
-    layout.addRow("当前分支", &source);
-    QLabel destination(remotes.currentText() + "/" + branch);
-    destination.setWordWrap(true);
-    layout.addRow("目标分支", &destination);
-    QObject::connect(&remotes, &QComboBox::currentTextChanged, &dialog,
-                     [&](const QString &name) { destination.setText(name + "/" + branch); });
-    QLabel note("仅push已有提交，未提交的编辑不会包含在内。不会使用强制push。");
-    note.setWordWrap(true);
-    layout.addRow(&note);
-    QDialogButtonBox buttons(QDialogButtonBox::Cancel);
-    auto submit = buttons.addButton("push", QDialogButtonBox::AcceptRole);
-    submit->setProperty("primary", true);
-    buttons.button(QDialogButtonBox::Cancel)->setText("取消");
-    layout.addRow(&buttons);
-    QObject::connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    if (dialog.exec() != QDialog::Accepted)
-        return false;
-    if (query(root, {"symbolic-ref", "--quiet", "--short", "HEAD"}).text() != branch ||
-        query(root, {"rev-parse", "HEAD"}).text() != head.text()) {
-        QMessageBox::warning(parent, "分支已变化", "当前分支或提交已发生变化，请重新打开push窗口确认。");
-        return false;
-    }
-    auto remote = remotes.currentText();
-    if (runOperation(parent, root, "push " + branch,
-                     {"push", "--", remote, head.text() + ":refs/heads/" + branch})
-            .code)
-        return false;
-    auto current = query(root, {"rev-parse", "HEAD"}).text();
-    if (current == head.text() &&
-        query(root, {"symbolic-ref", "--quiet", "--short", "HEAD"}).text() == branch) {
-        auto track = query(root, {"branch", "--set-upstream-to=" + remote + "/" + branch, "--", branch});
-        if (track.code)
-            systemmessages::center().publish("Git", "push · upstream 未设置", systemmessages::State::Warning,
-                                             QString::fromUtf8(track.err), root);
-    } else
-        systemmessages::center().publish(
-            "Git", "push · 本地分支已变化", systemmessages::State::Warning,
-            "已 push 确认窗口显示的提交 " + head.text() + "；之后的本地提交未包含。", root);
-    return true;
-}
+bool gitui::push(QWidget *parent, const QString &root) { return pushWithPreview(parent, root); }
 bool gitui::createBranch(QWidget *parent, const QString &root, const std::function<bool()> &beforeChange,
                          const QString &startRef) {
     QString start;
