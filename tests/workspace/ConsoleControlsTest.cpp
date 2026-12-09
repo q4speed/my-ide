@@ -5,6 +5,10 @@
 #include "theme.h"
 #include <QtTest>
 #include <stdexcept>
+#ifdef Q_OS_UNIX
+#include <cerrno>
+#include <signal.h>
+#endif
 void check(bool ok, const char *message) {
     if (!ok)
         throw std::runtime_error(message);
@@ -39,6 +43,7 @@ int main(int argc, char **argv) {
         first.id = "first";
         first.name = "First process";
         first.type = "builtin.command";
+        first.multiple = true;
         launches::Plan plan;
         plan.program = app.applicationFilePath();
         plan.arguments = {"--stay"};
@@ -50,10 +55,13 @@ int main(int argc, char **argv) {
         check(button("sessionStop")->text().isEmpty() && !button("sessionStop")->toolTip().isEmpty(),
               "icon and tooltip");
         launches::Config second = first;
-        second.id = "second";
+        second.id = first.id;
         second.name = "Second process";
         console.start(second, plan);
-        check(await([&] { return console.canStopConfiguration("second"); }), "second process running");
+        check(await([&] { return console.canStop(); }), "second process running");
+        auto secondPage = tabs->currentWidget();
+        QPointer<QPlainTextEdit> secondLog = secondPage->findChild<QPlainTextEdit *>();
+        secondLog->appendPlainText("SECOND_SESSION_SENTINEL");
         tabs->setCurrentWidget(firstPage);
         button("sessionStop")->click();
         check(!button("sessionStop")->isEnabled(), "stop disables while stopping");
@@ -61,8 +69,17 @@ int main(int argc, char **argv) {
               "stop affects only selected session");
         check(button("sessionRestart")->isEnabled(), "ended session can restart");
         button("sessionRestart")->click();
-        check(await([&] { return tabs->count() == 3 && button("sessionStop")->isEnabled(); }),
+        check(await([&] {
+                  return tabs->count() == 2 && tabs->currentWidget() == firstPage &&
+                         button("sessionStop")->isEnabled();
+              }),
               "toolbar restarts stopped session");
+        console.restartConfiguration(first.id);
+        check(await([&] { return !firstPage->property("restartPending").toBool() && console.canStop(); }),
+              "profile restart finishes on selected instance");
+        check(tabs->count() == 2 && tabs->currentWidget() == firstPage && secondLog &&
+                  secondLog->toPlainText().contains("SECOND_SESSION_SENTINEL"),
+              "profile restart preserves selected page and leaves other instance alone");
         auto log = tabs->currentWidget()->findChild<QPlainTextEdit *>();
         check(log, "run log");
         log->appendPlainText("clear fixture");
@@ -78,7 +95,8 @@ int main(int argc, char **argv) {
             };
             put("package.json", R"({"scripts":{"dev":"node debug.cjs"}})");
             put("debug.cjs",
-                "let value = 40;\nvalue += 2;\nconsole.log('RESULT:'+value);\nsetInterval(()=>{},100);\n");
+                "let value = 40;\nvalue += 2;\nrequire('fs').writeFileSync('debug.pid',String(process.pid)); "
+                "console.log('RESULT:'+value);\nsetInterval(()=>{},100);\n");
             auto path = root.filePath("debug.cjs");
             launches::Config config;
             config.id = "debug";
@@ -113,11 +131,46 @@ int main(int argc, char **argv) {
             log = tabs->currentWidget()->findChild<QPlainTextEdit *>();
             check(await([&] { return log->toPlainText().contains("RESULT:42"); }),
                   "continue runs real program");
+            QFile pidFile(root.filePath("debug.pid"));
+            check(pidFile.open(QIODevice::ReadOnly), "read old debuggee pid");
+            const auto oldPid = pidFile.readAll().toLongLong();
+            pidFile.close();
+            auto debugPage = tabs->currentWidget();
+            const int tabCount = tabs->count();
+            log->appendPlainText("OLD_DEBUG_SENTINEL");
+            line = 0;
+            button("sessionRestart")->click();
+            console.restartCurrent();
+            check(button("sessionStop")->isEnabled() && !button("sessionRestart")->isEnabled(),
+                  "pending restart can be stopped and duplicate restart is disabled");
+            check(await([&] { return line == 2 && button("sessionContinue")->isEnabled(); }),
+                  "restarted debug hits preserved breakpoint");
+            check(tabs->count() == tabCount && tabs->currentWidget() == debugPage,
+                  "debug restart retains same page and tab position");
+#ifdef Q_OS_UNIX
+            check(oldPid > 0 && ::kill(oldPid, 0) < 0 && errno == ESRCH,
+                  "old debuggee exits before replacement reaches breakpoint");
+#endif
+            log = debugPage->findChild<QPlainTextEdit *>();
+            check(!log->toPlainText().contains("OLD_DEBUG_SENTINEL"),
+                  "restarted session starts fresh output in same tab");
+            button("sessionContinue")->click();
+            check(await([&] { return log->toPlainText().contains("RESULT:42"); }),
+                  "restarted debug controls are rebound");
+            console.restartCurrent();
             button("sessionStop")->click();
             check(await([&] { return !console.hasRunningSessions(); }),
                   "debug stop reaps adapter and debuggee");
             check(!button("sessionContinue")->isEnabled() && !button("sessionStepOver")->isEnabled(),
                   "ended debug controls disabled");
+            QTest::qWait(200);
+            check(tabs->count() == tabCount && !console.hasRunningSessions(), "stop cancels queued restart");
+            console.restartCurrent();
+            QMetaObject::invokeMethod(tabs, "tabCloseRequested", Qt::DirectConnection,
+                                      Q_ARG(int, tabs->currentIndex()));
+            QTest::qWait(200);
+            check(tabs->count() == tabCount - 1 && !console.hasRunningSessions(),
+                  "closing tab cancels queued restart without reopening it");
         }
         return 0;
     } catch (const std::exception &e) {

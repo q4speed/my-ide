@@ -9,11 +9,13 @@ struct Stored {
 };
 class Store {
     QString root, local, shared;
+    QString saveFiles(const Stored &, const QList<Config> &, bool localOnly) const;
 
   public:
     explicit Store(QString root, QString storageDirectory = {});
     Stored load() const;
     QString save(const Stored &, const QList<Config> &) const;
+    QString saveLocal(const Stored &, const QList<Config> &) const;
     QString projectFile() const { return shared; }
 };
 } // namespace launches

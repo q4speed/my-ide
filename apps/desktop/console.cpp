@@ -18,6 +18,7 @@ Console::Console(QWidget *parent) : QWidget(parent) {
     layout->addWidget(tabs);
     connect(tabs, &QTabWidget::tabCloseRequested, this, [this](int n) {
         auto page = tabs->widget(n);
+        cancelRestart(page);
         if (auto d = debuggers.take(page)) {
             d->processHandle()->setProperty("userStopped", true);
             d->stop();
@@ -38,9 +39,14 @@ Console::Console(QWidget *parent) : QWidget(parent) {
 }
 QProcess *Console::launch(const QString &root, const QString &title, const QString &program, QStringList args,
                           QProcessEnvironment environment) {
+    return launchOnPage(root, title, program, args, environment, nullptr);
+}
+QProcess *Console::launchOnPage(const QString &root, const QString &title, const QString &program,
+                                QStringList args, QProcessEnvironment environment, QWidget *page) {
     bool opening = isHidden();
     show();
-    auto page = new QWidget;
+    if (!page)
+        page = new QWidget;
     auto layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     auto log = new LogView;
@@ -120,7 +126,11 @@ QProcess *Console::launch(const QString &root, const QString &title, const QStri
         p->write(s.toLocal8Bit() + "\n");
         input->clear();
     });
-    tabs->setCurrentIndex(tabs->addTab(page, title));
+    if (tabs->indexOf(page) < 0)
+        tabs->addTab(page, title);
+    else
+        tabs->setTabText(tabs->indexOf(page), title);
+    tabs->setCurrentWidget(page);
     log->appendPlainText("$ " + program + " " + args.join(' '));
     sizeNewPanel(opening);
     launches::Config config;
@@ -147,10 +157,11 @@ void Console::terminal(const QString &root) {
     launch(root, "终端", qEnvironmentVariable("SHELL", "/bin/sh"), {"-i"});
 #endif
 }
-QProcess *Console::startDebug(const launches::Config &config, const launches::Plan &plan) {
+QProcess *Console::startDebug(const launches::Config &config, const launches::Plan &plan, QWidget *page) {
     bool opening = isHidden();
     show();
-    auto page = new QWidget;
+    if (!page)
+        page = new QWidget;
     auto layout = new QVBoxLayout(page);
     auto d = new DebugSession(page);
     debuggers.insert(page, d);
@@ -177,7 +188,11 @@ QProcess *Console::startDebug(const launches::Config &config, const launches::Pl
     d->location = openLocation;
     for (auto it = breakpoints.begin(); it != breakpoints.end(); ++it)
         d->setBreakpoints(it.key(), it.value());
-    tabs->setCurrentIndex(tabs->addTab(page, "Debug · " + config.name));
+    if (tabs->indexOf(page) < 0)
+        tabs->addTab(page, "Debug · " + config.name);
+    else
+        tabs->setTabText(tabs->indexOf(page), "Debug · " + config.name);
+    tabs->setCurrentWidget(page);
     sizeNewPanel(opening);
     addSessionControls(page, layout, log, d->processHandle());
     d->startConfigured(plan.program, plan.arguments, plan.cwd, plan.adapterId, plan.debugArguments,
@@ -209,13 +224,11 @@ bool Console::canStop() const {
     auto page = tabs->currentWidget();
     auto p = sessions.value(page);
     auto d = debuggers.value(page);
-    return (p && processes::active(p)) || (d && d->running());
+    return (page && page->property("restartPending").toBool()) || (p && processes::active(p)) ||
+           (d && d->running());
 }
 void Console::stop() {
-    for (auto timer : findChildren<QTimer *>("runRestartTimer")) {
-        timer->stop();
-        timer->deleteLater();
-    }
+    cancelRestart(tabs->currentWidget());
     if (auto d = debuggers.value(tabs->currentWidget())) {
         d->processHandle()->setProperty("userStopped", true);
         d->stop();
@@ -225,6 +238,8 @@ void Console::stop() {
 }
 void Console::stopAll() {
     for (auto timer : findChildren<QTimer *>("runRestartTimer")) {
+        if (auto page = qobject_cast<QWidget *>(timer->parent()))
+            page->setProperty("restartPending", false);
         timer->stop();
         timer->deleteLater();
     }
@@ -268,7 +283,10 @@ void Console::refreshGitLog() {
 }
 
 void Console::start(const launches::Config &config, const launches::Plan &plan) {
-    auto &active = runningConfigs[config.id];
+    startSession(config, plan);
+}
+void Console::startSession(const launches::Config &config, const launches::Plan &plan, QWidget *page) {
+    auto active = runningConfigs.value(config.id);
     for (auto it = active.begin(); it != active.end();)
         if (!*it || !processes::active(it->data()))
             it = active.erase(it);
@@ -283,10 +301,16 @@ void Console::start(const launches::Config &config, const launches::Plan &plan) 
                                          plan.cwd);
         return;
     }
-    auto process = plan.debug ? startDebug(config, plan)
-                              : launch(plan.cwd, config.name, plan.program, plan.arguments, plan.environment);
-    active << process;
-    auto page = tabs->currentWidget();
+    if (page && !clearSession(page))
+        return;
+    auto process = plan.debug ? startDebug(config, plan, page)
+                              : launchOnPage(plan.cwd, config.name, plan.program, plan.arguments,
+                                             plan.environment, page);
+    if (!process)
+        return;
+    runningConfigs[config.id] = active;
+    runningConfigs[config.id] << process;
+    page = tabs->currentWidget();
     runPages[process] = page;
     plans[page] = {config, plan};
     refreshSessionControls(page);
@@ -309,31 +333,89 @@ void Console::start(const launches::Config &config, const launches::Plan &plan) 
 bool Console::canRestart() const { return plans.contains(tabs->currentWidget()); }
 void Console::restartCurrent() {
     auto page = tabs->currentWidget();
-    if (!plans.contains(page))
+    if (!plans.contains(page) || page->property("restartPending").toBool())
         return;
     auto pair = plans.value(page);
     auto old = debuggers.contains(page) ? debuggers.value(page)->processHandle() : sessions.value(page);
     stop();
-    auto timer = new QTimer(this);
+    page->setProperty("restartPending", true);
+    auto timer = new QTimer(page);
     timer->setObjectName("runRestartTimer");
     auto elapsed = std::make_shared<QElapsedTimer>();
     elapsed->start();
     QPointer<QProcess> previous = old;
+    QPointer<QWidget> target = page;
     timer->setInterval(40);
-    connect(timer, &QTimer::timeout, this, [this, timer, elapsed, previous, pair] {
-        if (!previous || !processes::active(previous)) {
+    connect(timer, &QTimer::timeout, this, [this, timer, elapsed, previous, target, pair] {
+        if (!target || tabs->indexOf(target) < 0) {
             timer->stop();
             timer->deleteLater();
-            start(pair.first, pair.second);
+            return;
+        }
+        if (!previous || !processes::active(previous)) {
+            timer->stop();
+            // The page contents are rebuilt below; keep the currently emitting timer alive until return.
+            timer->setParent(this);
+            timer->deleteLater();
+            target->setProperty("restartPending", false);
+            startSession(pair.first, pair.second, target);
         } else if (elapsed->elapsed() > 4000) {
             timer->stop();
             timer->deleteLater();
+            target->setProperty("restartPending", false);
+            refreshSessionControls(target);
             systemmessages::center().publish("Run", pair.first.name + " · 未重启",
                                              systemmessages::State::Error, "旧进程尚未退出。",
                                              pair.second.cwd);
         }
     });
     timer->start();
+    refreshSessionControls(page);
+}
+bool Console::clearSession(QWidget *page) {
+    if (tabs->indexOf(page) < 0)
+        return false;
+    auto debug = debuggers.value(page);
+    QPointer<QProcess> process = debug ? debug->processHandle() : sessions.value(page);
+    if (process && processes::active(process))
+        return false;
+    for (auto timer : page->findChildren<QTimer *>())
+        timer->stop();
+    if (process)
+        QObject::disconnect(process, nullptr, page, nullptr);
+    debuggers.remove(page);
+    sessions.remove(page);
+    plans.remove(page);
+    for (auto it = runPages.begin(); it != runPages.end();) {
+        if (it.value() == page)
+            it = runPages.erase(it);
+        else
+            ++it;
+    }
+    for (const auto &key : runningConfigs.keys()) {
+        auto &list = runningConfigs[key];
+        for (auto it = list.begin(); it != list.end();) {
+            if (!*it || it->data() == process)
+                it = list.erase(it);
+            else
+                ++it;
+        }
+        if (list.isEmpty())
+            runningConfigs.remove(key);
+    }
+    qDeleteAll(page->children());
+    if (process)
+        delete process.data();
+    return true;
+}
+void Console::cancelRestart(QWidget *page) {
+    if (!page)
+        return;
+    for (auto timer : page->findChildren<QTimer *>("runRestartTimer")) {
+        timer->stop();
+        timer->deleteLater();
+    }
+    page->setProperty("restartPending", false);
 }
 
 bool Console::canStopConfiguration(const QString &id) const {
@@ -354,6 +436,10 @@ bool Console::canRestartConfiguration(const QString &id) const {
 }
 void Console::stopConfiguration(const QString &id) {
     for (auto timer : findChildren<QTimer *>("runRestartTimer")) {
+        auto page = qobject_cast<QWidget *>(timer->parent());
+        if (!page || (!id.isEmpty() && plans.value(page).first.id != id))
+            continue;
+        page->setProperty("restartPending", false);
         timer->stop();
         timer->deleteLater();
     }
@@ -380,6 +466,11 @@ void Console::stopConfiguration(const QString &id) {
         stop();
 }
 void Console::restartConfiguration(const QString &id) {
+    auto current = tabs->currentWidget();
+    if (plans.contains(current) && plans.value(current).first.id == id) {
+        restartCurrent();
+        return;
+    }
     if (id.isEmpty()) {
         restartCurrent();
         return;
@@ -471,19 +562,21 @@ void Console::refreshSessionControls(QWidget *page) {
     const auto process = debug ? debug->processHandle() : sessions.value(page);
     const bool active = process && processes::active(process);
     const bool stopping = active && process->property("userStopped").toBool();
-    const bool paused = active && !stopping && debug && debug->paused();
+    const bool pending = page->property("restartPending").toBool();
+    const bool paused = active && !stopping && !pending && debug && debug->paused();
     auto enable = [&](const char *id, bool value) {
         if (auto b = page->findChild<QToolButton *>(id))
             b->setEnabled(value);
     };
-    enable("sessionStop", active && !stopping);
-    enable("sessionRestart", plans.contains(page));
+    enable("sessionStop", pending || (active && !stopping));
+    enable("sessionRestart", plans.contains(page) && !pending);
     enable("sessionContinue", paused);
     enable("sessionStepOver", paused);
     if (auto input = page->findChild<QLineEdit *>("debugExpression"))
         input->setEnabled(paused);
     if (auto status = page->findChild<QLabel *>("sessionStatus"))
-        status->setText(!active                                  ? "已结束"
+        status->setText(pending                                  ? "重启中…"
+                        : !active                                ? "已结束"
                         : stopping                               ? "停止中…"
                         : process->state() == QProcess::Starting ? "启动中…"
                         : paused                                 ? "已暂停"

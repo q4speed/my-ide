@@ -155,7 +155,7 @@ int main(int argc, char **argv) {
         check(console.canRestartConfiguration("current-file:changed"),
               "restart remains available after changing file");
         console.restartConfiguration("current-file:changed");
-        check(await([&] { return tabs->count() == 2 && console.hasRunningSessions(); }),
+        check(await([&] { return tabs->count() == 1 && console.hasRunningSessions(); }),
               "restart waits for old process and starts a new session");
         check(console.canStopConfiguration("current-file:changed"),
               "stop remains available after changing current file");
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
         console.restartCurrent();
         console.stopAll();
         QTest::qWait(200);
-        check(tabs->count() == 2 && !console.hasRunningSessions(), "stop cancels a pending restart");
+        check(tabs->count() == 1 && !console.hasRunningSessions(), "stop cancels a pending restart");
         if (!QStandardPaths::findExecutable("npm").isEmpty() &&
             !QStandardPaths::findExecutable("node").isEmpty()) {
             ProjectWindow project(root.path());

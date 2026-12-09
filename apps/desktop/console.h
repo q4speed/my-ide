@@ -35,7 +35,12 @@ class Console : public QWidget {
     QHash<QString, QList<QPointer<QProcess>>> runningConfigs;
     QHash<QProcess *, QPointer<QWidget>> runPages;
     QHash<QWidget *, QPair<launches::Config, launches::Plan>> plans;
-    QProcess *startDebug(const launches::Config &, const launches::Plan &);
+    QProcess *startDebug(const launches::Config &, const launches::Plan &, QWidget *page = nullptr);
+    QProcess *launchOnPage(const QString &, const QString &, const QString &, QStringList,
+                           QProcessEnvironment, QWidget *page);
+    void startSession(const launches::Config &, const launches::Plan &, QWidget *page = nullptr);
+    bool clearSession(QWidget *page);
+    void cancelRestart(QWidget *page);
     void stopProcess(QProcess *);
     void addSessionControls(QWidget *, QVBoxLayout *, QPlainTextEdit *, QProcess *);
     void refreshSessionControls(QWidget *);

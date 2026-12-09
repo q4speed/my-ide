@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "runcontroller.h"
 #include "activityicons.h"
+#include "configstore.h"
 #include "latesttask.h"
 #include "runconfigurationdialog.h"
 #include "systemmessages.h"
@@ -61,6 +62,7 @@ struct RunController::Impl {
                 QMessageBox::warning(owner, "Run / Debug", out.plan.error);
                 return;
             }
+            rememberSelection();
             if (api->execute)
                 api->execute(out.config, out.plan);
         };
@@ -78,13 +80,43 @@ struct RunController::Impl {
             lastSelected = id;
             if (api->stateChanged)
                 api->stateChanged();
-            if (!id.startsWith('@'))
-                QSettings().setValue(selectionKey(), id);
+            rememberSelection();
         });
     }
     QString selectionKey() const {
         return "launchSelected/" +
                QString(QCryptographicHash::hash(root.toUtf8(), QCryptographicHash::Sha256).toHex());
+    }
+    void rememberSelection() const {
+        auto id = combo->currentData().toString();
+        if (!id.isEmpty() && id != "@edit" && id != "@temporary")
+            QSettings().setValue(selectionKey(), id);
+    }
+    void remember(const launches::Config &config) {
+        bool generated = (temporary && temporary->id == config.id) ||
+                         (combo->currentData() == "@file" && config.id.startsWith("current-file:"));
+        if (!generated) {
+            rememberSelection();
+            return;
+        }
+        launches::Store store(root);
+        auto stored = store.load();
+        bool found = false;
+        for (const auto &existing : stored.configs)
+            found |= existing.id == config.id;
+        auto saved = stored.configs;
+        if (!found)
+            saved << config;
+        auto error = found ? QString{} : store.saveLocal(stored, saved);
+        if (!error.isEmpty()) {
+            systemmessages::center().publish(
+                "Run", config.name + " · 配置未保存", systemmessages::State::Warning,
+                error + "\n当前会话仍可使用此配置，重启前请在 Edit Configurations 中保存。", root);
+            return;
+        }
+        temporary.reset();
+        reload(config.id);
+        rememberSelection();
     }
     launches::Config current() const {
         auto id = combo->currentData().toString();
@@ -119,6 +151,9 @@ struct RunController::Impl {
             c.type = "builtin.executable";
             c.options = {{"program", currentFile}, {"adapter", "lldb-dap"}};
         }
+        for (const auto &saved : configs)
+            if (saved.id == c.id)
+                return saved;
         return c;
     }
     void reload(QString chosen = {}) {
@@ -162,6 +197,7 @@ struct RunController::Impl {
         combo->setEnabled(true);
         if (api->beforeRun && !api->beforeRun())
             return;
+        remember(c);
         combo->setEnabled(false);
         task->submit({registry, root, c, debug, revision});
     }
@@ -172,8 +208,12 @@ QWidget *RunController::selector() const { return impl->combo; }
 void RunController::setProject(QString root) {
     impl->task->invalidate();
     ++impl->revision;
-    impl->root = root;
+    impl->root = QDir(root).absolutePath();
+    impl->currentFile.clear();
     impl->temporary.reset();
+    impl->combo->setEnabled(true);
+    impl->combo->clear();
+    impl->lastSelected = "@file";
     impl->reload();
 }
 void RunController::setCurrentFile(QString path) {
@@ -192,6 +232,8 @@ void RunController::edit() {
     auto add = previous == "@temporary" ? impl->temporary : std::optional<launches::Config>{};
     auto result = editRunConfigurations(impl->owner, impl->root, impl->registry, impl->current().id, add);
     impl->reload(result.saved ? result.selected : previous);
+    if (result.saved)
+        impl->rememberSelection();
 }
 void RunController::entry(const launches::Entry &entry, launches::EntryAction action) {
     launches::Config c;
@@ -211,10 +253,52 @@ void RunController::entry(const launches::Entry &entry, launches::EntryAction ac
             }
         }
 
+    const auto source = c;
+    auto matches = [&](const launches::Config &saved) {
+        if (saved.type != source.type)
+            return false;
+        for (auto it = source.options.begin(); it != source.options.end(); ++it) {
+            auto value = saved.options.value(it.key());
+            QString kind;
+            for (const auto &field : impl->registry.type(source.type).fields)
+                if (field.key == it.key()) {
+                    kind = field.kind;
+                    if (value.isUndefined())
+                        value = field.initial;
+                    break;
+                }
+            if (kind == "file" || kind == "directory") {
+                if (launches::projectPath(impl->root, value.toString()) !=
+                    launches::projectPath(impl->root, it.value().toString()))
+                    return false;
+            } else if (value != it.value())
+                return false;
+        }
+        return true;
+    };
+    const auto preferred = impl->current().id;
+    bool existing = false, collision = false;
+    for (const auto &saved : impl->configs) {
+        collision |= saved.id == source.id;
+        if (matches(saved) && (!existing || saved.id == preferred)) {
+            c = saved;
+            existing = true;
+        }
+    }
+    if (!existing && collision)
+        c.id += ":" + QUuid::createUuid().toString(QUuid::WithoutBraces);
+
     if (action == launches::EntryAction::Save) {
         auto previous = impl->combo->currentData().toString();
         auto result = editRunConfigurations(impl->owner, impl->root, impl->registry, {}, c);
         impl->reload(result.saved ? result.selected : previous);
+        if (result.saved)
+            impl->rememberSelection();
+        return;
+    }
+    if (existing) {
+        impl->reload(c.id);
+        impl->start(c, action == launches::EntryAction::Debug);
         return;
     }
     impl->temporary = c;

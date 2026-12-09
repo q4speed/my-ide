@@ -72,3 +72,5 @@ Debug 清单需声明 `debug: true`，resolve 返回：
 CMake 首次配置下载 [官方 js-debug-dap 发行包](https://github.com/microsoft/vscode-js-debug/releases/tag/v1.140.1)，校验 SHA-256；后续构建复用 build/debug。macOS 与 Windows 安装包均包含完整适配器和其 LICENSE，约 1.2 MiB 压缩包，不附带 Node 或整个 VS Code。Node 和包管理器沿用用户环境，也可在运行配置中明确指定。离线构建可将已校验的发行包解压至 build/debug/js-debug。
 
 上游源码及 MIT 许可：[microsoft/vscode-js-debug](https://github.com/microsoft/vscode-js-debug)。适配器按需启动，仅监听 127.0.0.1 随机端口；会话结束或 Stop 后释放，平时没有常驻调试进程。
+
+运行或 Debug 请求通过保存草稿确认后，源码入口和 Current File 生成的配置会自动保存到本机配置文件，并记住项目内最后选中的配置。重启时无需重新打开源文件即可选择已有配置。重复运行同一入口复用已保存的参数，配置仍可在 Edit Configurations 修改或删除。自动保存不会改写项目共享 `.simple-ide/run.json`；失败时保留会话内配置并报告系统消息。选择 Current File 动态模式也会按项目记忆。

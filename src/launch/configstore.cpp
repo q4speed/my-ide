@@ -72,6 +72,12 @@ Stored Store::load() const {
     return result;
 }
 QString Store::save(const Stored &original, const QList<Config> &configs) const {
+    return saveFiles(original, configs, false);
+}
+QString Store::saveLocal(const Stored &original, const QList<Config> &configs) const {
+    return saveFiles(original, configs, true);
+}
+QString Store::saveFiles(const Stored &original, const QList<Config> &configs, bool localOnly) const {
     if (!original.error.isEmpty())
         return original.error;
     QList<QPair<QString, QByteArray>> writes;
@@ -82,6 +88,8 @@ QString Store::save(const Stored &original, const QList<Config> &configs) const 
         ids.insert(c.id);
     }
     for (auto path : {local, shared}) {
+        if (localOnly && path == shared)
+            continue;
         QJsonArray array;
         for (auto c : configs)
             if (c.shared == (path == shared))
