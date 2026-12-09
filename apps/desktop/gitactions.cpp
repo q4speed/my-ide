@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "gitactions.h"
+#include "gitadddialog.h"
 #include "gitlogpanel.h"
 #include "appearance.h"
 #include "gitquery.h"
@@ -39,9 +40,9 @@ bool gitui::stagePath(QWidget* parent,const QString& root,const QString& path,bo
     if(QDir::isAbsolutePath(path)||clean==".."||clean.startsWith("../")){
         QMessageBox::warning(parent,"Git 路径","请选择项目内的路径。");return false;
     }
+    if(!unstage)return addWithPreview(parent,root,path);
     QStringList args{"--literal-pathspecs"};
-    if(!unstage)args<<"add"<<"-A";
-    else if(!query(root,{"rev-parse","--verify","HEAD"}).code)args<<"restore"<<"--staged";
+    if(!query(root,{"rev-parse","--verify","HEAD"}).code)args<<"restore"<<"--staged";
     else args<<"rm"<<"--cached"<<"-r"<<"--ignore-unmatch";
     args<<"--"<<targetPath(path);
     return !runOperation(parent,root,unstage?"restore --staged":"add",args).code;

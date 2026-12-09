@@ -15,22 +15,31 @@ int main(int argc,char** argv){
     QTimer dismiss;
     QObject::connect(&dismiss,&QTimer::timeout,&app,[]{if(auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))box->accept();});dismiss.start(10);
     auto input=[&](QString value){whenModal("QInputDialog",[value]{auto dialog=qobject_cast<QInputDialog*>(QApplication::activeModalWidget());check(dialog,"expected branch input");dialog->setTextValue(value);dialog->accept();});};
+    auto confirmAdd=[] {
+        whenModal("gitAddPreview",[]{
+            auto dialog=QApplication::activeModalWidget();
+            auto list=dialog->findChild<QTreeView*>("gitAddFiles");
+            check(list&&list->model()->rowCount()>0,"add preview lists files");
+            dialog->findChild<QPushButton*>("gitAddConfirm")->click();
+        });
+    };
     try{
         git(work.path(),{"init","-b","main"});git(work.path(),{"config","user.name","Fixture"});git(work.path(),{"config","user.email","fixture@example.invalid"});
         auto unborn=gitui::readBranches(work.path());check(unborn.items.size()==1&&unborn.items[0].name=="main"&&unborn.items[0].current&&unborn.items[0].unborn,"unborn branch remains visible");
         write(work.filePath("literal[1].txt"),"original\n");write(work.filePath("literal1.txt"),"other\n");
-        check(gitui::stagePath(nullptr,work.path(),"literal[1].txt"),"stage literal filename on unborn branch");
+        confirmAdd();check(gitui::stagePath(nullptr,work.path(),"literal[1].txt"),"stage literal filename on unborn branch");
         check(git(work.path(),{"ls-files","--cached"})=="literal[1].txt","pathspec must be literal");
         check(gitui::stagePath(nullptr,work.path(),"literal[1].txt",true),"unstage unborn branch");
         check(git(work.path(),{"ls-files","--cached"}).isEmpty()&&QFileInfo::exists(work.filePath("literal[1].txt")),"unstaging keeps local file");
         QDir(work.path()).mkdir("directory");write(work.filePath("directory/a.txt"),"a\n");write(work.filePath("directory/b.txt"),"b\n");
-        check(gitui::stagePath(nullptr,work.path(),"directory"),"stage directory");
+        confirmAdd();check(gitui::stagePath(nullptr,work.path(),"directory"),"stage directory");
         check(git(work.path(),{"ls-files","--cached"}).split('\n').size()==2,"directory staging stays scoped");
-        check(gitui::stagePath(nullptr,work.path(),""),"stage project root");git(work.path(),{"commit","-m","base"});
+        confirmAdd();check(gitui::stagePath(nullptr,work.path(),""),"stage project root");git(work.path(),{"commit","-m","base"});
         auto base=git(work.path(),{"rev-parse","HEAD"});
         write(work.filePath("literal[1].txt"),"changed\n");write(work.filePath("literal1.txt"),"separate\n");
-        check(gitui::stagePath(nullptr,work.path(),"literal[1].txt"),"stage modified file");
-        check(git(work.path(),{"diff","--cached","--name-only"})=="literal[1].txt","only selected file staged");
+        check(!gitui::stagePath(nullptr,work.path(),"literal[1].txt"),"add UI excludes tracked modifications");
+        check(git(work.path(),{"diff","--cached","--name-only"}).isEmpty(),"tracked modification remains unstaged");
+        git(work.path(),{"--literal-pathspecs","add","--","literal[1].txt"});
         check(gitui::stagePath(nullptr,work.path(),"literal[1].txt",true),"unstage existing branch");
         check(git(work.path(),{"diff","--cached","--name-only"}).isEmpty(),"index restored without discarding edits");
         check(!gitui::stagePath(nullptr,work.path(),"../outside"),"reject paths outside project");

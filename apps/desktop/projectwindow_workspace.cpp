@@ -109,8 +109,15 @@ void ProjectWindow::updateGitActions() {
             enabled = repo && !path.isEmpty() && !nodeDirectory(path) && !snapshot.isIgnored(path);
         else if (id == "gitHistory")
             enabled = repo && !snapshot.gitHead.isEmpty() && !snapshot.isIgnored(path);
-        else if (id == "stage")
-            enabled = repo && !snapshot.isIgnored(path);
+        else if (id == "stage") {
+            enabled = false;
+            if (repo && !snapshot.isIgnored(path))
+                for (const auto &untracked : snapshot.untracked)
+                    if (path.isEmpty() || untracked == path || untracked.startsWith(path + "/")) {
+                        enabled = true;
+                        break;
+                    }
+        }
         else if (id == "unstage") {
             enabled = false;
             if (repo && !snapshot.isIgnored(path))
