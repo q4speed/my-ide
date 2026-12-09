@@ -3,6 +3,7 @@
 #include "appearance.h"
 #include "gitlogpanel.h"
 #include "logview.h"
+#include "terminalshells.h"
 #include "processsupervisor.h"
 #include "systemmessages.h"
 #ifdef Q_OS_UNIX
@@ -22,6 +23,7 @@ Console::Console(QWidget *parent) : QWidget(parent) {
     tabs->tabBar()->setDrawBase(false);
     tabs->setTabsClosable(true);
     layout->addWidget(tabs);
+    installTerminalTools();
     connect(tabs, &QTabWidget::tabCloseRequested, this, [this](int n) {
         auto page = tabs->widget(n);
         cancelRestart(page);
@@ -32,7 +34,7 @@ Console::Console(QWidget *parent) : QWidget(parent) {
         auto p = sessions.value(page);
         if (p && processes::active(p)) {
             stopProcess(p);
-            return;
+            if(page->property("terminalRoot").toString().isEmpty())return;
         }
         plans.remove(page);
         sessions.remove(page);
@@ -52,6 +54,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     show();
     if (!page)
         page = new QWidget;
+    const bool terminal=!page->property("terminalRoot").toString().isEmpty();
     auto layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     auto log = new LogView;
@@ -68,6 +71,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     auto search = new QLineEdit;
     search->setPlaceholderText("搜索此进程的输出，回车查找下一处");
     layout->addWidget(search);
+    search->setVisible(!terminal);
     connect(search, &QLineEdit::returnPressed, log, [log, search] {
         if (search->text().isEmpty())
             return;
@@ -77,7 +81,8 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
         }
     });
     auto input = new QLineEdit;
-    input->setPlaceholderText("输入命令或程序输入，回车发送");
+    input->setPlaceholderText(terminal?"输入命令，Enter 执行":"输入命令或程序输入，回车发送");
+    if(terminal) {input->setObjectName("terminalInput");input->setFont(appearance::codeFont());input->setProperty("role","terminalInput");log->setObjectName("terminalOutput");}
     layout->addWidget(input);
     auto p = processes::create(page);
     sessions[page] = p;
@@ -87,13 +92,15 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     p->setProcessChannelMode(QProcess::MergedChannels);
     auto buffer = std::make_shared<QByteArray>();
     auto decoder = std::make_shared<QStringDecoder>(QStringDecoder::Utf8);
-    auto flush = [log, buffer, decoder] {
+    auto filter=std::make_shared<terminals::TextFilter>();
+    auto flush = [log, buffer, decoder, terminal, filter] {
         if (buffer->isEmpty())
             return;
         bool tail = log->verticalScrollBar()->value() >= log->verticalScrollBar()->maximum() - 2;
         QTextCursor c(log->document());
         c.movePosition(QTextCursor::End);
-        c.insertText(QString((*decoder)(*buffer)));
+        auto text=QString((*decoder)(*buffer));
+        c.insertText(terminal?filter->feed(text):text);
         constexpr int maximumCharacters = 2 * 1024 * 1024;
         if (log->document()->characterCount() > maximumCharacters) {
             QTextCursor trim(log->document());
@@ -136,7 +143,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     else
         tabs->setTabText(tabs->indexOf(page), title);
     tabs->setCurrentWidget(page);
-    log->appendPlainText("$ " + program + " " + args.join(' '));
+    if(!terminal)log->appendPlainText("$ " + program + " " + args.join(' '));
     launches::Config config;
     config.id = "console:" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     config.name = title;
@@ -147,19 +154,9 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     plan.cwd = root;
     plan.environment = environment;
     plans[page] = {config, plan};
-    addSessionControls(page, layout, log, p);
+    if(!terminal)addSessionControls(page, layout, log, p);
     p->start(program, args);
     return p;
-}
-void Console::terminal(const QString &root) {
-#ifdef Q_OS_WIN
-    launch(root, "终端", "cmd.exe", {"/Q"});
-#elif defined(Q_OS_MACOS)
-    launch(root, "终端", "/usr/bin/script",
-           {"-q", "/dev/null", qEnvironmentVariable("SHELL", "/bin/zsh"), "-i"});
-#else
-    launch(root, "终端", qEnvironmentVariable("SHELL", "/bin/sh"), {"-i"});
-#endif
 }
 QProcess *Console::startDebug(const launches::Config &config, const launches::Plan &plan, QWidget *page) {
     show();
@@ -326,10 +323,10 @@ void Console::startSession(const launches::Config &config, const launches::Plan 
                     {}, plan.cwd);
             });
 }
-bool Console::canRestart() const { return plans.contains(tabs->currentWidget()); }
+bool Console::canRestart() const { auto page=tabs->currentWidget();return page&&page->property("terminalRoot").toString().isEmpty()&&plans.contains(page); }
 void Console::restartCurrent() {
     auto page = tabs->currentWidget();
-    if (!plans.contains(page) || page->property("restartPending").toBool())
+    if (!page || !page->property("terminalRoot").toString().isEmpty() || !plans.contains(page) || page->property("restartPending").toBool())
         return;
     auto pair = plans.value(page);
     auto old = debuggers.contains(page) ? debuggers.value(page)->processHandle() : sessions.value(page);

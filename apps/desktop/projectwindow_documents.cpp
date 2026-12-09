@@ -59,6 +59,8 @@ void ProjectWindow::setSessionActive(bool active, const QStringList &opened) {
             static_cast<Editor *>(tabs->widget(i))->applyFont();
         for (auto view : console->findChildren<QPlainTextEdit *>())
             view->setFont(appearance::codeFont());
+        for (auto input : console->findChildren<QLineEdit *>("terminalInput"))
+            input->setFont(appearance::codeFont());
         tree->setIconSize(QSize(appearance::points() + 5, appearance::points() + 5));
     }
     if (!was)

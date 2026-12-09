@@ -75,6 +75,7 @@ struct GitLogPanel::Impl {
         commits->setRootIsDecorated(false);
         commits->setUniformRowHeights(true);
         commits->setHeaderLabels({"Commit", "Author", "Date", "Hash"});
+        commits->header()->setDefaultAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         commits->header()->setStretchLastSection(false);
         commits->header()->setSectionResizeMode(QHeaderView::Interactive);
         commits->header()->setMinimumSectionSize(70);

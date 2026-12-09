@@ -29,6 +29,10 @@ class Console : public QWidget {
 
   private:
     QTabWidget *tabs;
+    QWidget *terminalTools;
+    void installTerminalTools();
+    void updateTerminalTools();
+    void newTerminal(const QString &root, const QString &program = {});
     QHash<QWidget *, DebugSession *> debuggers;
     QHash<QString, QList<int>> breakpoints;
     QHash<QWidget *, QProcess *> sessions;

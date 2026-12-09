@@ -22,13 +22,7 @@ QMenu *ProjectWindow::createProjectMenu(const QString &path) {
     };
     if (!directory)
         menu->addAction("打开", this, [this, path] { open(path); });
-    else
-        menu->addAction(treeNode(path) && treeNode(path)->isExpanded() ? "收起" : "展开", this, [this, path] {
-            if (auto item = treeNode(path))
-                item->setExpanded(!item->isExpanded());
-        });
     add("projectSearch");
-    add("terminal");
     menu->addSeparator();
     add("copyRelativePath");
     add("copyAbsolutePath");
@@ -51,21 +45,6 @@ QMenu *ProjectWindow::createProjectMenu(const QString &path) {
         git->addSeparator();
         git->addAction(command("branches"));
         git->addAction(command("newBranch"));
-    }
-    if (directory) {
-        menu->addSeparator();
-        for (bool expand : {true, false})
-            menu->addAction(expand ? "展开子目录" : "收起子目录", this, [this, path, expand] {
-                if (auto item = treeNode(path)) {
-                    QList<QTreeWidgetItem *> pending{item};
-                    while (!pending.isEmpty()) {
-                        auto child = pending.takeLast();
-                        child->setExpanded(expand);
-                        for (int i = 0; i < child->childCount(); ++i)
-                            pending << child->child(i);
-                    }
-                }
-            });
     }
     return menu;
 }

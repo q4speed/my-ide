@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
                 for(auto path:{QString{},QString("apps"),QString("apps/desktop/main.cpp"),QString(".idea")}){
                     std::unique_ptr<QMenu> menu(w.createProjectMenu(path));
                     if(menu->actions().isEmpty()){app.exit(13);return;}
-                    if(path.isEmpty()&&!QStringList{"展开","收起"}.contains(menu->actions().first()->text())){app.exit(14);return;}
+                    if(path.isEmpty()&&menu->actions().first()->property("commandId")!="projectSearch"){app.exit(14);return;}
                     if(path.endsWith(".cpp")&&menu->actions().first()->text()!="打开"){app.exit(15);return;}
                 }
                 auto path=argc>5?QString::fromLocal8Bit(argv[5]):QString("apps/desktop/main.cpp");

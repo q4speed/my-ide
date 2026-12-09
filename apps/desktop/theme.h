@@ -25,6 +25,7 @@ inline constexpr int diffMarkerWidth = 6;
 inline constexpr int diffBarWidth = 4;
 inline constexpr int diffBarRadius = 2;
 inline constexpr int diffBarInset = 2;
+inline constexpr int tableCellPadding = 10;
 inline constexpr int radius = 5;
 inline constexpr int controlHeight = 30;
 inline constexpr int spacing = 8;
@@ -59,6 +60,8 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {
     border-radius:@radiuspx; min-height:@heightpx; padding:0 9px;
     selection-background-color:#38587c; placeholder-text-color:@muted;
 }
+QLineEdit[role="terminalInput"] { background:@canvas; border:0; border-radius:0; padding:4px 8px; }
+QLineEdit[role="terminalInput"]:focus { border:0; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QKeySequenceEdit:focus { border-color:@accent; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color:#687584; background:@surface; }
 QKeySequenceEdit QLineEdit { border:0; padding:0; }
@@ -96,6 +99,7 @@ QToolButton { color:@muted; border:0; border-radius:4px; padding:4px 6px; backgr
 QToolButton:hover { color:@text; background:#333e4b; }
 QToolButton:checked { background:#365b92; color:#f3f6fb; }
 QToolButton:disabled { color:#56616e; }
+QToolButton[role="shellSelector"]::menu-indicator { image:none; width:0px; }
 QToolButton:focus { border:1px solid @accent; }
 QCheckBox { spacing:8px; min-height:@heightpx; }
 QScrollBar:vertical { background:@canvas; width:10px; margin:0; }
@@ -122,8 +126,9 @@ QSplitter[role="panelSplit"]::handle:hover { background:@border; }
 QWidget[role="toolPanel"] { background:@canvas; border:0; border-radius:7px; }
 QTreeWidget[role="panelView"] { background:@canvas; border:0; }
 QTreeWidget[role="panelMain"] { background:@content; border:0; border-radius:4px; }
+QTreeWidget[role="panelMain"]::item { padding:2px @cellPadpx; }
 QTreeWidget[role="panelView"] QHeaderView::section { background:@canvas; border:0; padding:7px 8px; }
-QTreeWidget[role="panelMain"] QHeaderView::section { background:@content; border:0; padding:7px 8px; }
+QTreeWidget[role="panelMain"] QHeaderView::section { background:@content; border:0; padding:7px @headingPadpx; }
 QTabWidget::pane { border:0; }
 QTabBar::tab { border:0; padding:6px 9px; background:@surface; color:@muted; }
 QTabBar::tab:selected { background:@canvas; color:@text; }
@@ -159,6 +164,11 @@ QFrame[role="preview"] { background:@canvas; border:1px solid @border; border-ra
 QFrame[role="preview"] QLabel { background:transparent; }
 QWidget[role="settingsFooter"] { border-top:1px solid @border; }
 )";
+    // Item delegates add the style's focus-frame text inset after QSS padding;
+    // headers do not. Compensate so both text origins align across platform styles.
+    int textInset = (qApp ? qApp->style()->pixelMetric(QStyle::PM_FocusFrameHMargin) : 2) + 1;
+    css.replace("@cellPad", QString::number(tableCellPadding));
+    css.replace("@headingPad", QString::number(tableCellPadding + textInset));
     css.replace("@surface", surface).replace("@canvas", canvas).replace("@raised", raised);
     css.replace("@gutter", gutter).replace("@content", content);
     css.replace("@border", border).replace("@text", text).replace("@muted", muted).replace("@accent", accent);

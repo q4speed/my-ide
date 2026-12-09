@@ -24,7 +24,7 @@
 | `ide_project_ui` | 项目级装配与交互编排、文件树、搜索、Console、DebugSession。 |
 | `apps/desktop/main.cpp` | 只负责应用初始化和 ProjectHost 装配。开发场景驱动位于 `tests/workspace/DesktopDriver.cpp`，不编入正式程序。 |
 
-项目界面实现按 construction、documents、workspace、extensions 四个文件组织；`projectwindow_p.h` 是内部控制器声明，不是插件接口。它持有界面状态并调用服务，不能新增 SQLite 操作、进程轮询或语法解析实现。增加功能优先放入对应模块，而不是继续扩大构造函数。跨模块公开头使用值、结果和小接口；只在确有替代实现时引入抽象类。
+项目界面实现按 construction、documents、workspace、extensions 四个文件组织；`projectwindow_p.h` 是内部控制器声明，不是插件接口。它持有界面状态并调用服务，不能新增 SQLite 操作、进程轮询或语法解析实现。增加功能优先放入对应模块，而不是继续扩大构造函数。终端入口/标签操作在 `console_terminal.cpp`，Shell 检测、命令构造和有界流装饰过滤在 `terminalshells.*`；复用 Supervisor 的进程所有权与有界输出。流装饰过滤不是 VT 屏幕模拟器，全屏 TUI/原始键盘协议应由独立终端后端提供，不能继续堆入日志视图。跨模块公开头使用值、结果和小接口；只在确有替代实现时引入抽象类。
 
 `tools/check-architecture.py` 检查核心目标依赖、禁止核心引用 Widgets / Scintilla，禁止 SQLite API 逃逸及测试开关进入生产入口。修改依赖需要同时更新检查规则并说明理由。
 

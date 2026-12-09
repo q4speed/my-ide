@@ -219,6 +219,8 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
             static_cast<Editor *>(tabs->widget(i))->applyFont();
         for (auto view : console->findChildren<QPlainTextEdit *>())
             view->setFont(appearance::codeFont());
+        for (auto input : console->findChildren<QLineEdit *>("terminalInput"))
+            input->setFont(appearance::codeFont());
         tree->setIconSize(QSize(appearance::points() + 5, appearance::points() + 5));
         message(QString("字号：%1 pt").arg(appearance::points()));
     };
@@ -321,6 +323,9 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     gitHistory->setIcon(activityIcon(Activity::Branch));
     gitHistory->setToolTip("Git log");
     bar->addAction(gitHistory);
+    openTerminal->setIcon(activityIcon(Activity::Terminal));
+    openTerminal->setToolTip("Terminal · 打开本地终端");
+    bar->addAction(openTerminal);
     run->setIcon(activityIcon(Activity::Run));
 
     auto spacer = new QWidget;
