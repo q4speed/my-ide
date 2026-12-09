@@ -18,6 +18,7 @@
 | `src/languages` / `ide_languages` | 文件识别、语言注册、关键字组、自定义语法编译及逐行解析。仅 Qt Core。 |
 | `src/extensions` / `ide_extensions` | 插件清单事务加载、稳定命令 ID、受限请求/响应。依赖 execution。 |
 | `src/application` / `ide_tasks` | 单执行任务与替换待办、受限扩展任务、取消域。依赖 Qt Concurrent 和 execution。 |
+| `apps/desktop/layoutstate.*` / `ide_layout` | 可复用分隔条、列宽、Dock 尺寸保存恢复，含默认布局与可见性保护；只依赖 Qt Widgets。 |
 | `apps/desktop` / `ide_editor` | Scintilla 适配、差异标记/旧文、Markdown 预览、内容滚动映射。依赖 comparison、languages、tasks，不依赖 SQLite。 |
 | `ide_git_ui`, `ide_projects`, `ide_messages` | Git 界面、项目宿主与最近项目、系统消息。 |
 | `ide_project_ui` | 项目级装配与交互编排、文件树、搜索、Console、DebugSession。 |
@@ -26,6 +27,12 @@
 项目界面实现按 construction、documents、workspace、extensions 四个文件组织；`projectwindow_p.h` 是内部控制器声明，不是插件接口。它持有界面状态并调用服务，不能新增 SQLite 操作、进程轮询或语法解析实现。增加功能优先放入对应模块，而不是继续扩大构造函数。跨模块公开头使用值、结果和小接口；只在确有替代实现时引入抽象类。
 
 `tools/check-architecture.py` 检查核心目标依赖、禁止核心引用 Widgets / Scintilla，禁止 SQLite API 逃逸及测试开关进入生产入口。修改依赖需要同时更新检查规则并说明理由。
+
+## 布局状态
+
+所有 QSplitter 在添加完子控件后使用 `layoutstate::splitter` 注册稳定语义 ID 和默认布局函数，禁止各页面自行读写尺寸设置、在 show/切换模式时重新 setSizes。默认函数在有效可见几何产生后执行；有用户记录时恢复记录。保存分隔条比例，按当前可用空间恢复，由 Qt 最小尺寸约束防止越界。隐藏子面板、窗口重排与程序主动 resize 不产生用户偏好；再次显示恢复最后展开状态，不能用隐藏时的零尺寸覆盖。主工作区与 Git Log 以项目路径散列隔离；编辑器与对话框按用途复用。列宽使用 `layoutstate::header`，只有实际鼠标调整产生持久记录；Git 初始列宽按字体与数据测量，已有用户记录优先。消息 Dock 高度也由同模块处理。
+
+模块将设置保存在 QSettings 的 `layout/v1` 下，180 ms 合并写入，控件销毁时提交尚未落盘的记录；不依赖退出顺序、不接入 Workspace/SQLite。恢复时验证方向、子项数及数值，损坏或不兼容数据回退到默认布局。新增可拖动布局必须接入此模块，架构检查核对各文件的 QSplitter 创建与注册数量。默认布局和历史布局的职责分开，后续修改默认值不会覆盖用户的已有调整。
 
 ## 所有权与异步结果
 

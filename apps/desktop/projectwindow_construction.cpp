@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "layoutstate.h"
 #include "projectwindow_p.h"
 ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     : QMainWindow(parent, parent ? Qt::Widget : Qt::Window) {
@@ -241,6 +242,8 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
             changeFont(n);
     });
     auto h = new QSplitter;
+    h->setProperty("role", "workspaceSplit");
+    h->setHandleWidth(8);
     setCentralWidget(h);
 
     auto left = new QWidget;
@@ -326,9 +329,11 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     prefs->setIcon(activityIcon(Activity::Settings));
     bar->addAction(prefs);
     auto v = new QSplitter(Qt::Vertical);
+    v->setProperty("role", "workspaceSplit");
+    v->setHandleWidth(8);
     h->addWidget(v);
     h->setStretchFactor(1, 1);
-    h->setSizes({265, 925});
+
     auto pane = new QWidget;
     auto m = new QVBoxLayout(pane);
     m->setContentsMargins(0, 0, 0, 0);
@@ -418,6 +423,13 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     v->addWidget(console);
     v->setStretchFactor(0, 4);
     v->setStretchFactor(1, 1);
+    layoutstate::splitter(h, "workspace.columns", [](const QSplitter &s) {
+        int side=qBound(240,s.width()/5,340); return QList<int>{side,qMax(300,s.width()-side)};
+    },root);
+    layoutstate::splitter(v, "workspace.output", [](const QSplitter &s) {
+        int output=qBound(340,s.height()/2,600); return QList<int>{qMax(180,s.height()-output),output};
+    },root);
+
     console->openLocation = [this](QString path, int line) {
         auto rel = QDir(ws->root).relativeFilePath(path);
         if (!rel.startsWith("../") && QFileInfo::exists(path)) {

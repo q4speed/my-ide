@@ -6,6 +6,8 @@ namespace theme {
 // Shared tokens for surfaces and controls. Syntax and version-status colours are independent.
 inline constexpr auto canvas = "#171c22";
 inline constexpr auto surface = "#20252c";
+inline constexpr auto content = "#1c2229";
+inline constexpr auto gutter = "#11161c";
 inline constexpr auto raised = "#292f38";
 inline constexpr auto border = "#38414d";
 inline constexpr auto text = "#e0e5ec";
@@ -112,10 +114,26 @@ QToolTip {
     background:@raised; color:@text; border:1px solid @border;
     border-radius:@radiuspx; padding:@tipYpx @tipXpx; margin:0; font-size:@tipFontpt;
 }
+QSplitter[role="workspaceSplit"] { background:@gutter; }
+QSplitter[role="workspaceSplit"]::handle { background:@gutter; }
+QSplitter[role="workspaceSplit"]::handle:hover { background:@border; }
+QSplitter[role="panelSplit"]::handle { background:@canvas; }
+QSplitter[role="panelSplit"]::handle:hover { background:@border; }
+QWidget[role="toolPanel"] { background:@canvas; border:0; border-radius:7px; }
+QTreeWidget[role="panelView"] { background:@canvas; border:0; }
+QTreeWidget[role="panelMain"] { background:@content; border:0; border-radius:4px; }
+QTreeWidget[role="panelView"] QHeaderView::section { background:@canvas; border:0; padding:7px 8px; }
+QTreeWidget[role="panelMain"] QHeaderView::section { background:@content; border:0; padding:7px 8px; }
 QTabWidget::pane { border:0; }
 QTabBar::tab { border:0; padding:6px 9px; background:@surface; color:@muted; }
 QTabBar::tab:selected { background:@canvas; color:@text; }
 QTabBar::tab:!selected:hover { background:@raised; }
+QTabWidget[role="toolPanelTabs"]::pane { border:0; }
+QTabBar[role="toolPanelTabs"] { background:@canvas; }
+QTabBar[role="toolPanelTabs"]::tab { background:@canvas; margin:0 3px 5px 0; padding:5px 10px; border-radius:4px; }
+QTabBar[role="toolPanelTabs"]::tab:selected { background:@raised; color:@text; }
+QTabBar[role="toolPanelTabs"]::tab:!selected:hover { background:@surface; }
+
 QTabBar[role="projects"] { background:@surface; border-bottom:1px solid @border; }
 QTabBar[role="projects"]::tab { min-width:100px; padding:7px 12px; margin:3px 2px 0; border-radius:5px; }
 QTabBar[role="projects"]::tab:selected { background:@raised; color:@text; border-bottom:2px solid @accent; }
@@ -142,6 +160,7 @@ QFrame[role="preview"] QLabel { background:transparent; }
 QWidget[role="settingsFooter"] { border-top:1px solid @border; }
 )";
     css.replace("@surface", surface).replace("@canvas", canvas).replace("@raised", raised);
+    css.replace("@gutter", gutter).replace("@content", content);
     css.replace("@border", border).replace("@text", text).replace("@muted", muted).replace("@accent", accent);
     css.replace("@tipFont",QString::number(qBound(10,QSettings().value("appearance/fontPoints",15).toInt(),32)));
     css.replace("@tipY",QString::number(tooltipPaddingY)).replace("@tipX",QString::number(tooltipPaddingX));

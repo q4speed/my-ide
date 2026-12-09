@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "layoutstate.h"
 #include "pushdialog.h"
 #include "gitactions.h"
 #include "gitquery.h"
@@ -175,7 +176,7 @@ class PushDialog final : public QDialog {
         files->setUniformRowHeights(true);
         splitter->addWidget(commits);
         splitter->addWidget(files);
-        splitter->setSizes({510, 440});
+        layoutstate::splitter(splitter,"git.push.columns",[](const QSplitter &){return QList<int>{1,1};});
         status = new QLabel;
         status->setObjectName("gitPushStatus");
         status->setProperty("role", "muted");

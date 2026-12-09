@@ -44,5 +44,4 @@ class Console : public QWidget {
     void stopProcess(QProcess *);
     void addSessionControls(QWidget *, QVBoxLayout *, QPlainTextEdit *, QProcess *);
     void refreshSessionControls(QWidget *);
-    void sizeNewPanel(bool opening);
 };

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "layoutstate.h"
 #include "runconfigurationdialog.h"
 #include "activityicons.h"
 #include "appearance.h"
@@ -319,7 +320,7 @@ class ConfigurationDialog final : public QDialog {
         formContainer->addStretch();
         scroll->setWidget(body);
         columns->addWidget(scroll);
-        columns->setSizes({240, 650});
+        layoutstate::splitter(columns,"run.configurations",[](const QSplitter &s){return QList<int>{240,qMax(400,s.width()-240)};});
         columns->setStretchFactor(1, 1);
         layout->addWidget(columns, 1);
         error = new QLabel(original.error);

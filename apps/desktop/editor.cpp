@@ -1,3 +1,4 @@
+#include "layoutstate.h"
 #include "editor.h"
 #include "markdownpreview.h"
 #include "appearance.h"
@@ -102,6 +103,8 @@ Editor::Editor() {
     code = view;
     code->setFrameShape(QFrame::NoFrame);
     split->addWidget(code);
+    layoutstate::splitter(markdownSplit,"editor.markdown",[](const QSplitter &){return QList<int>{1,1};});
+    layoutstate::splitter(split,"editor.diff",[](const QSplitter &){return QList<int>{1,1};});
     static QThreadPool comparisonPool;static bool poolReady=false;if(!poolReady){poolReady=true;comparisonPool.setMaxThreadCount(2);}
     diffTask=new LatestTask<DiffInput,DiffOutput>(this,&comparisonPool,[](DiffInput input,processes::Cancellation cancel){return DiffOutput{compareDetailed(input.before,input.after,cancel),input.revision};});
     diffTask->completed=[this](DiffOutput output){if(output.revision!=revision||output.result.canceled)return;
@@ -483,7 +486,6 @@ void Editor::setMarkdownMode(int mode){
     sourcePane->setVisible(mode!=1);markdownPreview->setVisible(mode!=0);
     if(mode!=0)updateMarkdown();
     if(mode==2){
-        markdownSplit->setSizes({width()/2,width()/2});
         markdownGeometryDirty=true;
         requestScrollSync(ScrollSource::Current);
     }

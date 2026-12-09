@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "layoutstate.h"
 #include "systemmessages.h"
 #include "appearance.h"
 namespace systemmessages {
@@ -45,7 +46,7 @@ void Center::clearFinished(){for(int i=entries.size()-1;i>=0;--i)if(entries[i].s
 Center& center(){static auto value=new Center(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/messages.json",qApp);return *value;}
 void show(QMainWindow* window){if(auto dock=window->findChild<QDockWidget*>("systemMessages")){dock->show();dock->raise();}}
 QAction* install(QMainWindow* window){
-    auto& model=center();auto dock=new QDockWidget("系统消息",window);dock->setObjectName("systemMessages");dock->setAllowedAreas(Qt::BottomDockWidgetArea);dock->setFeatures(QDockWidget::DockWidgetClosable);
+    auto& model=center();auto dock=new QDockWidget("系统消息",window);dock->setObjectName("systemMessages");layoutstate::dock(dock,"messages.height");dock->setAllowedAreas(Qt::BottomDockWidgetArea);dock->setFeatures(QDockWidget::DockWidgetClosable);
     auto page=new QWidget;auto layout=new QVBoxLayout(page);layout->setContentsMargins(12,8,12,10);layout->setSpacing(8);
     auto toolbar=new QHBoxLayout;auto filter=new QComboBox;filter->setObjectName("messageFilter");filter->addItems({"全部","失败与警告","执行中"});toolbar->addWidget(filter);toolbar->addStretch();
     auto copy=new QToolButton;copy->setText("复制详情");toolbar->addWidget(copy);auto clear=new QToolButton;clear->setText("清空已结束消息");toolbar->addWidget(clear);layout->addLayout(toolbar);
@@ -55,7 +56,7 @@ QAction* install(QMainWindow* window){
         void setKind(int value){kind=value;invalidate();}
     };
     auto proxy=new Filter(page);proxy->setSourceModel(&model);list->setModel(proxy);split->addWidget(list);
-    auto details=new QPlainTextEdit;details->setObjectName("messageDetails");details->setReadOnly(true);details->setFont(appearance::codeFont());details->setLineWrapMode(QPlainTextEdit::NoWrap);split->addWidget(details);split->setSizes({330,760});layout->addWidget(split,1);
+    auto details=new QPlainTextEdit;details->setObjectName("messageDetails");details->setReadOnly(true);details->setFont(appearance::codeFont());details->setLineWrapMode(QPlainTextEdit::NoWrap);split->addWidget(details);layoutstate::splitter(split,"messages.columns",[](const QSplitter &){return QList<int>{3,7};});layout->addWidget(split,1);
     auto update=[list,proxy,details,&model]{auto e=model.entry(proxy->mapToSource(list->currentIndex()).row());
         if(!e){details->clear();return;}auto text=e->title+" · "+stateText(e->state)+"\n来源："+e->source+"\n项目："+e->root+"\n开始："+e->started.toLocalTime().toString("yyyy-MM-dd HH:mm:ss");
         if(e->finished.isValid())text+="\n结束："+e->finished.toLocalTime().toString("yyyy-MM-dd HH:mm:ss")+" · exit "+QString::number(e->exitCode);

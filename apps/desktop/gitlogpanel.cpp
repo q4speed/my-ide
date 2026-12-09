@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "layoutstate.h"
 #include "gitlogpanel.h"
 #include "activityicons.h"
 #include "appearance.h"
@@ -36,13 +37,15 @@ struct GitLogPanel::Impl {
         view->setObjectName("gitLogPanel");
         auto layout = new QVBoxLayout(view);
         layout->setContentsMargins(8, 6, 8, 6);
-        layout->setSpacing(6);
+        layout->setSpacing(10);
         auto toolbar = new QHBoxLayout;
         filter = new QLineEdit;
         filter->setObjectName("gitLogFilter");
         filter->setPlaceholderText("Text, hash or author");
         filter->setClearButtonEnabled(true);
+        filter->setMaximumWidth(360);
         toolbar->addWidget(filter, 1);
+        toolbar->addStretch();
         scope = new QLabel;
         scope->setProperty("role", "muted");
         scope->setMaximumWidth(300);
@@ -59,6 +62,8 @@ struct GitLogPanel::Impl {
         toolbar->addWidget(more);
         layout->addLayout(toolbar);
         auto columns = new QSplitter;
+        columns->setProperty("role", "panelSplit");
+        columns->setHandleWidth(6);
         layout->addWidget(columns, 1);
         branches = new QTreeWidget;
         branches->setObjectName("gitLogBranches");
@@ -70,29 +75,44 @@ struct GitLogPanel::Impl {
         commits->setRootIsDecorated(false);
         commits->setUniformRowHeights(true);
         commits->setHeaderLabels({"Commit", "Author", "Date", "Hash"});
-        commits->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-        commits->setColumnWidth(1, 85);
-        commits->setColumnWidth(2, 110);
+        commits->header()->setStretchLastSection(false);
+        commits->header()->setSectionResizeMode(QHeaderView::Interactive);
+        commits->header()->setMinimumSectionSize(70);
+        commits->setColumnWidth(1, 150);
+        commits->setColumnWidth(2, 150);
         commits->hideColumn(3);
         files = new QTreeWidget;
         files->setObjectName("gitLogFiles");
         files->setHeaderLabel("Changed files");
         files->setUniformRowHeights(true);
+        for (auto view : {branches, commits, files}) {
+            view->setProperty("role", "panelView");
+            view->setFrameShape(QFrame::NoFrame);
+        }
+        commits->setProperty("role", "panelMain");
         columns->addWidget(branches);
         columns->addWidget(commits);
         columns->addWidget(files);
-        columns->setSizes({150, 620, 240});
+        layoutstate::splitter(columns,"git.log.columns",[](const QSplitter &s){
+            int left=qBound(170,s.width()/7,230),right=qBound(280,s.width()/4,560);
+            return QList<int>{left,qMax(280,s.width()-left-right),right};
+        },root);
+        layoutstate::header(commits->header(),"git.log.commits",root,0);
         columns->setStretchFactor(1, 1);
         details = new QLabel;
         details->setProperty("role", "muted");
         details->setTextFormat(Qt::PlainText);
-        details->setWordWrap(true);
+        details->setWordWrap(false);
+        details->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
         details->setTextInteractionFlags(Qt::TextSelectableByMouse);
         details->setObjectName("gitLogDetails");
-        layout->addWidget(details);
         status = new QLabel;
         status->setProperty("role", "muted");
-        layout->addWidget(status);
+        auto footer = new QHBoxLayout;
+        footer->setSpacing(18);
+        footer->addWidget(status);
+        footer->addWidget(details,1);
+        layout->addLayout(footer);
         logTask = new LatestTask<gitlog::Query, gitlog::Log>(
             view, &pool(), [](auto q, auto token) { return gitlog::read(q, token); });
         detailTask = new LatestTask<DetailQuery, gitlog::Detail>(
@@ -184,6 +204,14 @@ struct GitLogPanel::Impl {
                              commit.subject.left(4096) + "\n" + commit.refs.left(4096) + "\n" + commit.oid);
             if (commit.oid == previous)
                 chosen = item;
+        }
+        if (!layoutstate::customized(commits->header())) {
+            QFontMetrics metrics(commits->font());
+            int author=metrics.horizontalAdvance("Author")+24;
+            for (const auto &entry : result.commits)
+                author=qMax(author,metrics.horizontalAdvance(entry.author)+24);
+            commits->setColumnWidth(1,qBound(110,author,280));
+            commits->setColumnWidth(2,metrics.horizontalAdvance("12-09 16:27")+24);
         }
         updating = false;
         more->setEnabled(result.more && limit < 2000);

@@ -11,9 +11,15 @@
 #endif
 
 Console::Console(QWidget *parent) : QWidget(parent) {
+    setProperty("role", "toolPanel");
+    setAttribute(Qt::WA_StyledBackground);
     auto layout = new QVBoxLayout(this);
-    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setContentsMargins(7, 5, 7, 7);
+    layout->setSpacing(0);
     tabs = new QTabWidget;
+    tabs->setProperty("role", "toolPanelTabs");
+    tabs->tabBar()->setProperty("role", "toolPanelTabs");
+    tabs->tabBar()->setDrawBase(false);
     tabs->setTabsClosable(true);
     layout->addWidget(tabs);
     connect(tabs, &QTabWidget::tabCloseRequested, this, [this](int n) {
@@ -43,7 +49,6 @@ QProcess *Console::launch(const QString &root, const QString &title, const QStri
 }
 QProcess *Console::launchOnPage(const QString &root, const QString &title, const QString &program,
                                 QStringList args, QProcessEnvironment environment, QWidget *page) {
-    bool opening = isHidden();
     show();
     if (!page)
         page = new QWidget;
@@ -132,7 +137,6 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
         tabs->setTabText(tabs->indexOf(page), title);
     tabs->setCurrentWidget(page);
     log->appendPlainText("$ " + program + " " + args.join(' '));
-    sizeNewPanel(opening);
     launches::Config config;
     config.id = "console:" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     config.name = title;
@@ -158,7 +162,6 @@ void Console::terminal(const QString &root) {
 #endif
 }
 QProcess *Console::startDebug(const launches::Config &config, const launches::Plan &plan, QWidget *page) {
-    bool opening = isHidden();
     show();
     if (!page)
         page = new QWidget;
@@ -193,7 +196,6 @@ QProcess *Console::startDebug(const launches::Config &config, const launches::Pl
     else
         tabs->setTabText(tabs->indexOf(page), "Debug · " + config.name);
     tabs->setCurrentWidget(page);
-    sizeNewPanel(opening);
     addSessionControls(page, layout, log, d->processHandle());
     d->startConfigured(plan.program, plan.arguments, plan.cwd, plan.adapterId, plan.debugArguments,
                        plan.environment, plan.debugTransport);
@@ -267,13 +269,7 @@ void Console::showGitLog(const QString &root, const QString &path) {
         panel->setPath(path);
     tabs->setCurrentWidget(panel);
     show();
-    if (auto splitter = qobject_cast<QSplitter *>(parentWidget())) {
-        auto sizes = splitter->sizes();
-        if (sizes.size() == 2 && sizes[1] < 300) {
-            int total = sizes[0] + sizes[1];
-            splitter->setSizes({qMax(180, total - 340), 340});
-        }
-    }
+
 }
 
 void Console::refreshGitLog() {
@@ -484,19 +480,6 @@ void Console::restartConfiguration(const QString &id) {
         }
     }
     restartCurrent();
-}
-
-void Console::sizeNewPanel(bool opening) {
-    if (!opening)
-        return;
-    if (auto split = qobject_cast<QSplitter *>(parentWidget())) {
-        auto sizes = split->sizes();
-        if (sizes.size() == 2) {
-            int total = sizes[0] + sizes[1];
-            int output = qMin(280, qMax(200, total / 3));
-            split->setSizes({qMax(180, total - output), output});
-        }
-    }
 }
 
 void Console::addSessionControls(QWidget *page, QVBoxLayout *layout, QPlainTextEdit *log, QProcess *process) {

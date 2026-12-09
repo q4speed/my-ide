@@ -87,6 +87,15 @@ int main(int argc, char **argv) {
         check(await([&] { return commits->topLevelItemCount() == 2 && files->topLevelItemCount() > 0; }),
               "panel loads changed files asynchronously");
         QString opened;
+        auto header=commits->header();
+        check(!header->stretchLastSection(),"Git Log has no forced last-column fill");
+        for(int column=0;column<3;++column)
+            check(header->sectionResizeMode(column)==QHeaderView::Interactive,"Git Log columns are individually draggable");
+        int originalCommit=header->sectionSize(0),originalAuthor=header->sectionSize(1),originalDate=header->sectionSize(2);
+        QTest::mousePress(header->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(header->sectionViewportPosition(2)+originalDate-1,10));
+        header->resizeSection(2,originalDate+40);QTest::qWait(20);
+        QTest::mouseRelease(header->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(header->sectionViewportPosition(2)+originalDate+39,10));QTest::qWait(20);
+        check(header->sectionSize(0)==originalCommit&&header->sectionSize(1)==originalAuthor,"dragging Date cannot shrink Commit or move Author");
         int opens = 0;
         panel.openFile = [&](QString path) {
             opened = path;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "layoutstate.h"
 #include "gitui.h"
 #include "backgroundwait.h"
 #include "gitactions.h"
@@ -199,7 +200,7 @@ public:
         auto note=new QLabel("勾选仅决定本次 commit 的文件。\nWorking tree 使用完整磁盘内容；Staged 保留部分暂存的边界。\n预览不会修改真实 index。");note->setWordWrap(true);note->setProperty("role","muted");form->addRow(note);topLayout->addWidget(optionsPane,1);vertical->addWidget(top);
         auto bottom=new QWidget;auto bottomLayout=new QVBoxLayout(bottom);bottomLayout->setContentsMargins(0,0,0,0);diffTitle=new QLabel("Diff");bottomLayout->addWidget(diffTitle);
         comparison=new Editor;comparison->setObjectName("commitComparison");comparison->hide();bottomLayout->addWidget(comparison,1);
-        previewNotice=new QLabel("请选择文件查看 diff。");previewNotice->setWordWrap(true);bottomLayout->addWidget(previewNotice,1);vertical->addWidget(bottom);vertical->setSizes({380,300});
+        previewNotice=new QLabel("请选择文件查看 diff。");previewNotice->setWordWrap(true);bottomLayout->addWidget(previewNotice,1);vertical->addWidget(bottom);layoutstate::splitter(vertical,"git.commit.rows",[](const QSplitter &){return QList<int>{5,4};});
         auto footer=new QHBoxLayout;status=new QLabel;status->setWordWrap(true);status->setProperty("role","muted");footer->addWidget(status,1);
         auto cancel=new QPushButton("Cancel");connect(cancel,&QPushButton::clicked,this,&CommitDialog::reject);footer->addWidget(cancel);
         submit=new QToolButton;submit->setObjectName("commitSubmit");submit->setText("commit");submit->setProperty("role","commitPrimary");submit->setPopupMode(QToolButton::MenuButtonPopup);

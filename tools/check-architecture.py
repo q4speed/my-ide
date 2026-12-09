@@ -16,6 +16,7 @@ allowed = {
     "ide_documents": {"Qt6::Core"},
     "ide_comparison": {"ide_git_core", "Qt6::Core"},
     "ide_workspace": {"ide_history", "ide_git_core", "Qt6::Core"},
+    "ide_layout": {"Qt6::Widgets"},
     "ide_tasks": {"Qt6::Concurrent", "ide_process"},
 }
 errors = []
@@ -35,6 +36,13 @@ for file in (root / "src").rglob("*"):
         errors.append(f"SQLite escaped history repository: {file.relative_to(root)}")
 if "--smoke-test" in (root / "apps/desktop/main.cpp").read_text():
     errors.append("Development test switches leaked into production startup")
+# Every adjustable split is registered once with the shared layout service.
+for file in (root / "apps/desktop").glob("*.cpp"):
+    source = file.read_text()
+    created = len(re.findall(r"new\s+QSplitter\b", source))
+    registered = len(re.findall(r"layoutstate::splitter\s*\(", source))
+    if created != registered:
+        errors.append(f"Unmanaged split layout: {file.relative_to(root)} ({created} created, {registered} registered)")
 if errors:
     print("\n".join(errors), file=sys.stderr)
     sys.exit(1)
