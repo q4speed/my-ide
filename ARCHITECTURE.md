@@ -1,10 +1,10 @@
 # Simple IDE 技术架构
 
-本文描述当前实现和开发约束。产品目标见 [DESIGN.md](DESIGN.md)，界面规则见 [UI 规范](docs/design/ui-style.md)，第三方接口见 [命令插件](PLUGINS.md) 和 [语言包](LANGUAGE_PACKS.md)。
+本文描述当前实现和开发约束。产品目标见 [DESIGN.md](DESIGN.md)，界面颜色与控件规则统一在 `theme.h`，Markdown 排版参数在 `markdownstyle.h`。第三方接口见 [命令插件](PLUGINS.md) 和 [语言包](LANGUAGE_PACKS.md)。
 
 ## 工程与依赖
 
-产品是 C++20 / Qt 6 Widgets / QScintilla 原生桌面应用，macOS 和 Windows 共用核心和界面。SQLite 随应用链接；项目运行、Git、调试适配器和命令插件在子进程中执行。第三方扩展使用版本化 JSON，不暴露内部 C++ / Qt ABI。许可证为 GPL-3.0-only。
+产品是 C++20 / Qt 6 Widgets / QScintilla 原生桌面应用，macOS 和 Windows 共用核心和界面。自有实现使用 C++20，随源码构建的 libvterm 使用 C11。SQLite 随应用链接；项目运行、Git、调试适配器和命令插件在子进程中执行。第三方扩展使用版本化 JSON，不暴露内部 C++ / Qt ABI。许可证为 GPL-3.0-only。
 
 | 目录 / CMake 目标 | 职责与依赖 |
 |---|---|
@@ -20,7 +20,7 @@
 | `src/languages` / `ide_languages` | 文件识别、语言注册、关键字组、自定义语法编译及逐行解析。仅 Qt Core。 |
 | `src/extensions` / `ide_extensions` | 插件清单事务加载、稳定命令 ID、受限请求/响应。依赖 execution。 |
 | `src/application` / `ide_tasks` | 单执行任务与替换待办、受限扩展任务、取消域。依赖 Qt Concurrent 和 execution。 |
-| `apps/desktop/layoutstate.*` / `ide_layout` | 可复用分隔条、列宽、Dock 尺寸及按项目目录树展开状态的保存恢复，含默认布局与可见性保护；只依赖 Qt Widgets。 |
+| `apps/desktop/layoutstate.*`, `editorareafocus.*` / `ide_layout` | 可复用分隔条、列宽、Dock 尺寸及按项目目录树展开状态的保存恢复，含默认布局、可见性保护和编辑区临时最大化；只依赖 Qt Widgets。 |
 | `apps/desktop` / `ide_editor` | Scintilla 适配、差异标记/旧文、Markdown 预览、内容滚动映射。依赖 comparison、languages、tasks，不依赖 SQLite。 |
 | `ide_file_tree_ui` | ChangedFilesView 按需生成 QModelIndex，Git Log、Push、Commit 共用；后台构建，保留路径选择与展开状态。 |
 | `ide_terminal_ui` | 原生网格绘制、键盘/IME、滚动历史与链接；通过 MIT 许可的 libvterm 维护 VT 状态，依赖 ide_terminal。 |
@@ -37,6 +37,16 @@
 所有 QSplitter 在添加完子控件后使用 `layoutstate::splitter` 注册稳定语义 ID 和默认布局函数，禁止各页面自行读写尺寸设置、在 show/切换模式时重新 setSizes。默认函数在有效可见几何产生后执行；有用户记录时恢复记录。按用途声明恢复策略：代码/Markdown 对比保留比例；主文件树、底部输出及 Git Log 两侧工具列保留像素尺寸，由指定的弹性内容区域吸收窗口尺寸变化。空间不足时按最小尺寸约束临时压缩，窗口恢复后重新应用原有目标尺寸，不把压缩结果写入偏好；沿用 v1 中保存的真实拖动尺寸。隐藏子面板、窗口重排与程序主动 resize 不产生用户偏好；再次显示恢复最后展开状态，不能用隐藏时的零尺寸覆盖。主工作区与 Git Log 以项目路径散列隔离；编辑器与对话框按用途复用。列宽使用 `layoutstate::header`，只有实际鼠标调整产生持久记录；Git 初始列宽按字体与数据测量，已有用户记录优先。消息 Dock 高度也由同模块处理。应用主窗口通过 `layoutstate::window` 保存大小、位置和窗口状态，冷启动在加载项目页面前恢复，并由 Qt 处理屏幕边界。
 
 模块将设置保存在 QSettings 的 `layout/v1` 下，180 ms 合并写入，控件销毁时提交尚未落盘的记录；不依赖退出顺序、不接入 Workspace/SQLite。恢复时验证方向、子项数及数值，损坏或不兼容数据回退到默认布局。新增可拖动布局必须接入此模块，架构检查核对各文件的 QSplitter 创建与注册数量。默认布局和历史布局的职责分开，后续修改默认值不会覆盖用户的已有调整。
+
+目录树展开状态由 `layoutstate::tree` 统一绑定，使用项目路径隔离的稳定相对目录路径保存。恢复动作不反写用户状态；惰性加载的 Git 忽略目录在子节点异步到达后继续恢复。折叠父目录保留其后代的展开记忆，完全收起根节点也会保留；新项目仅显示展开的根节点。批量操作合并写入，绑定销毁前刷新最后一次变更，切换项目时先销毁旧绑定再建立新绑定。
+
+编辑区临时最大化由 UI 层 EditorAreaFocus 管理，文件标签双击与视图命令共用该控制器。隐藏面板前快照可见性及分隔状态，恢复时暂停外围面板布局服务的自动恢复和写入，避免临时尺寸污染持久化偏好；编辑器内部的对比分隔仍正常保存用户拖动。显式打开工具面板或关闭最后一个文件标签时恢复；不移动编辑器所有权、不重启运行会话，也不保存临时最大化模式。
+
+## Markdown 预览
+
+MarkdownPreview 负责原生 Markdown 解析后的阅读排版，统一参数在 `markdownstyle.h`，颜色归入 `theme::markdown`。样式直接写入段落、字符与表格格式；只改变预览文档，不修改源代码文本、脏状态或撤销记录。样式应用完成后由 Editor 重建源文与预览的滚动锚点；窗口宽度变化只更新阅读页边距和布局，不重复解析 Markdown。
+
+预览使用 QTextDocument/QTextBrowser，不加载浏览器内核。当前提供标题、段落、列表、表格、代码字体与底色等基础样式；代码块语法着色、引用装饰线和大图自适应仍为后续扩展。
 
 ## 所有权与异步结果
 
@@ -75,6 +85,8 @@ commit 使用临时 index 保存用户审阅的树。执行前核对 HEAD/index�
 | 通用后台进程 | 默认 8 秒；stdout 32 MiB、stderr 1 MiB，运行期间即检查并停止超限输出 |
 | 命令插件 | 10 秒、stdout 256 KiB、stderr 64 KiB；选区 128 Ki 字符、响应 message 4096 字符；每项目最多 4 个排队/执行任务，工作池 2 线程 |
 | 自定义语法 | 清单/语法各 256 KiB，512 条规则、64 层嵌套、单行 16 KiB、200000 行、每轮约 200 ms；剩余部分保留纯文本并报告 |
+| Markdown 预览 | 源文本最多 1 MiB，超出后提示使用编辑视图；本地图片单个最多 16 MiB、4000 万像素 |
+| 终端回滚历史 | 内容预算 4 MiB、最多 4000 行；不是会话总内存限制 |
 | Console / Git 日志控件 | 约 2 Mi 字符，另有限制行数和待刷入缓冲；超量截断 |
 
 工作预算是退化保护，不是硬实时保证；单次第三方正则调用不能强制中断。所有打开文档和已加载项目仍有各自的必要缓冲，不能把单项目缓存预算当作整个应用总内存上限。
@@ -93,8 +105,4 @@ commit 使用临时 index 保存用户审阅的树。执行前核对 HEAD/index�
 
 Push Plan 固定完整目标 URL、源提交 OID、目标 ref；执行不重新解析 remote 别名。成功后只在 remote URL/fetch 映射仍一致时，通过 compare-and-swap 更新远程跟踪 ref；设置 upstream 前再次核对本地源分支。后续元数据更新失败显示独立警告，不把已经成功的 push 说成失败，不覆盖其他工具推进的跟踪分支。
 
-目录树展开状态由 `layoutstate::tree` 统一绑定，使用项目路径隔离的稳定相对目录路径保存。恢复动作不反写用户状态；惰性加载的 Git 忽略目录在子节点异步到达后继续恢复。折叠父目录保留其后代的展开记忆，完全收起根节点也会保留；新项目仅显示展开的根节点。批量操作合并写入，绑定销毁前刷新最后一次变更，切换项目时先销毁旧绑定再建立新绑定。
-
-编辑区临时最大化由 UI 层 EditorAreaFocus 管理，文件标签双击与视图命令共用该控制器。隐藏面板前快照可见性及分隔状态，恢复时暂停外围面板布局服务的自动恢复和写入，避免临时尺寸污染持久化偏好；编辑器内部的对比分隔仍正常保存用户拖动。显式打开工具面板或关闭最后一个文件标签时恢复；不移动编辑器所有权、不重启运行会话，也不保存临时最大化模式。
-
-MarkdownPreview 负责原生 Markdown 解析后的阅读排版，统一参数在 `markdownstyle.h`，颜色归入 `theme::markdown`。样式直接写入段落、字符与表格格式；只改变预览文档，不修改源代码文本、脏状态或撤销记录。样式应用完成后由 Editor 重建源文与预览的滚动锚点；窗口宽度变化只更新阅读页边距和布局，不重复解析 Markdown。
+仓库文档在根目录维护；`docs/` 仅保存本地规范与检查记录并被 Git 忽略，公共文档不能依赖其中的文件。构建与启动步骤见 [交付记录](DELIVERY.md)。测试目录中的 Markdown 是固定回归样本，不能随产品文档整理而改写。

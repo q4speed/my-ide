@@ -13,6 +13,6 @@
 
 高亮结果是带 scope 的文本范围。宿主按 scope 前缀映射语义主题（例如 keyword、string、comment、constant.numeric），未知项继承最近可识别的上层样式。当前文档与旧文分别保存逐行解析状态，并共享同一份语法与主题。后台着色按版本提交结果，限制语法规模、嵌套深度与匹配开销；超限时保留正文可读并给出诊断。
 
-补全、跳转和调试可通过独立的 LSP/DAP 适配能力关联同一语言 ID，按需启用。加载高亮包只注册文件识别与着色规则。
+加载高亮包只注册文件识别与着色规则，不会同时安装补全、跳转或调试能力。当前运行与 DAP 调试通过独立的 [启动类型扩展](LAUNCH_PROVIDERS.md) 提供；LSP 补全与跳转属于后续扩展。
 
 当前不支持 captures、beginCaptures、endCaptures、while、applyEndPatternLast、外部 grammar 引用或无终止的循环 include；清单/语法各限 256 KiB、规则数 512、嵌套 64 层。内置 lexer ID 为 cpp、python、java、javascript、bash、sql、html、css、json、yaml、xml、markdown、cmake；keywordSets 使用组编号 0–8。自定义语法逐行缓存，在工作线程解析，旧修订结果不应用到新正文。超长行、大文件或解析预算超限时退化为可读纯文本并在系统消息报告。
