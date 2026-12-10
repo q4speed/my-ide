@@ -3,12 +3,17 @@
 namespace syntax {
 namespace {
 int tone(const QString &scope) {
-    return scope.startsWith("keyword")   ? 1
-           : scope.startsWith("string")  ? 2
-           : scope.startsWith("comment") ? 3
-           : scope.contains("numeric")   ? 4
-           : scope.contains("escape")    ? 5
-                                         : -1;
+    return scope.startsWith("entity.name.tag")                                                ? 6
+           : scope.startsWith("entity.name.function") || scope.startsWith("support.function") ? 7
+           : scope.startsWith("entity.other.attribute-name")                                  ? 8
+           : scope.startsWith("entity.name.type")                                             ? 9
+           : scope.startsWith("meta.directive")                                               ? 10
+           : scope.startsWith("keyword")                                                      ? 1
+           : scope.startsWith("string")                                                       ? 2
+           : scope.startsWith("comment")                                                      ? 3
+           : scope.contains("numeric")                                                        ? 4
+           : scope.contains("escape")                                                         ? 5
+                                                                                              : -1;
 }
 struct Compiler {
     std::shared_ptr<Grammar> grammar = std::make_shared<Grammar>();
@@ -32,7 +37,7 @@ struct Compiler {
         if (object.contains("include")) {
             auto target = object["include"].toString();
             if (!target.startsWith('#')) {
-                fail("只支持 repository 内的本地 #引用。");
+                fail("未声明嵌入语法或不支持的引用：" + target);
                 return {};
             }
             auto key = target.mid(1);
@@ -53,6 +58,8 @@ struct Compiler {
         Rule rule;
         rule.region = object.contains("begin");
         rule.style = tone(object["name"].toString());
+        if (object.contains("contentName"))
+            rule.contentStyle = tone(object["contentName"].toString());
         rule.begin = QRegularExpression(object[rule.region ? "begin" : "match"].toString(),
                                         QRegularExpression::UseUnicodePropertiesOption);
         if (rule.region)
@@ -89,9 +96,12 @@ struct Compiler {
     }
 };
 int activeTone(const Grammar &grammar, const QList<int> &state) {
-    for (auto it = state.crbegin(); it != state.crend(); ++it)
-        if (grammar.rules[*it].style >= 0)
-            return grammar.rules[*it].style;
+    for (auto it = state.crbegin(); it != state.crend(); ++it) {
+        const auto &rule = grammar.rules[*it];
+        int style = rule.contentStyle == -2 ? rule.style : rule.contentStyle;
+        if (style >= 0)
+            return style;
+    }
     return 0;
 }
 Line styleLine(const Grammar &grammar, QByteArray bytes, QList<int> state, QString &diagnostic,
@@ -167,10 +177,59 @@ Line styleLine(const Grammar &grammar, QByteArray bytes, QList<int> state, QStri
     return result;
 }
 } // namespace
-std::shared_ptr<const Grammar> compile(const QJsonObject &object) {
+std::shared_ptr<const Grammar> compile(const QJsonObject &object,
+                                       const QHash<QString, QJsonObject> &embedded) {
     Compiler loader;
-    loader.repository = object["repository"].toObject();
-    loader.grammar->roots = loader.patterns(object["patterns"].toArray(), 0);
+    if (embedded.size() > 16) {
+        loader.fail("嵌入语法数量超过 16 个。");
+        return loader.grammar;
+    }
+    std::function<QJsonValue(QJsonValue, QString)> rewrite = [&](QJsonValue value,
+                                                                 QString scope) -> QJsonValue {
+        if (value.isArray()) {
+            QJsonArray result;
+            for (auto child : value.toArray())
+                result.append(rewrite(child, scope));
+            return result;
+        }
+        if (!value.isObject())
+            return value;
+        auto result = value.toObject();
+        for (auto it = result.begin(); it != result.end(); ++it)
+            it.value() = rewrite(it.value(), scope);
+        if (result.contains("include")) {
+            auto ref = result["include"].toString();
+            if (ref.startsWith('#')) {
+                if (!scope.isEmpty())
+                    result["include"] = "#" + scope + "." + ref.mid(1);
+            } else {
+                auto source = ref.section('#', 0, 0);
+                if (embedded.contains(source))
+                    result["include"] =
+                        "#" + source + "." + (ref.contains('#') ? ref.section('#', 1) : "$root");
+            }
+        }
+        return result;
+    };
+    auto main = rewrite(object, {}).toObject();
+    loader.repository = main["repository"].toObject();
+    for (auto it = embedded.begin(); it != embedded.end(); ++it) {
+        if (!QRegularExpression("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$").match(it.key()).hasMatch()) {
+            loader.fail("无效嵌入语法 scope：" + it.key());
+            return loader.grammar;
+        }
+        auto doc = rewrite(it.value(), it.key()).toObject();
+        auto repository = doc["repository"].toObject();
+        repository["$root"] = QJsonObject{{"patterns", doc["patterns"]}};
+        for (auto rule = repository.begin(); rule != repository.end(); ++rule) {
+            auto key = it.key() + "." + rule.key();
+            if (loader.repository.contains(key))
+                loader.fail("嵌入语法规则名称冲突：" + key);
+            loader.repository[key] = rule.value();
+        }
+    }
+    if (loader.grammar->error.isEmpty())
+        loader.grammar->roots = loader.patterns(main["patterns"].toArray(), 0);
     return loader.grammar;
 }
 Styled parse(std::shared_ptr<const Grammar> grammar, QByteArray bytes,

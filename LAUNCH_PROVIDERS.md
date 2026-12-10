@@ -91,3 +91,8 @@ CMake 首次配置下载 [官方 js-debug-dap 发行包](https://github.com/micr
 内置 Python、Shell 和 command 启动类型默认向运行环境加入 `PYTHONUNBUFFERED=1`，让通过管道运行的 Python 及 Shell 内的 Python 子进程实时输出。继承环境或配置中已明确设置的值优先；不修改源码、不全局修改系统环境。该默认值不改变其他语言运行库的缓冲行为。
 
 Python 启动时保留配置或继承的 `PYTHONPATH` 顺序，再补充项目根目录。运行普通包内脚本时，沿 `__init__.py` 包目录向上识别并补充包根目录，因此 `src/pkg/entry.py` 可导入 `pkg`。Run 与 Debug 使用相同的有效路径；不修改工作目录、目标文件或系统环境。namespace package 或额外源码目录可通过运行配置的 `PYTHONPATH` 明确指定。
+
+
+## 扩展管理
+
+通过“扩展 → 扩展管理”添加本地目录、启用/禁用、重新加载或移除注册。名称与可选版本由清单的 `name`、`version` 提供；加载错误和生效来源在管理窗口查看。统一行为与状态持久化约定见 [扩展管理与本地注册](PLUGINS.md#扩展管理与本地注册)。

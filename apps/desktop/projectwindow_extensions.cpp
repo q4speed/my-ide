@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projectwindow_p.h"
+#include "extensionmanager.h"
 void ProjectWindow::history(bool file, const QString &explicitPath) {
     auto path = !explicitPath.isNull() ? explicitPath : file ? docs.value(active()).path : QString();
     QDialog dlg(this);
@@ -87,6 +88,12 @@ void ProjectWindow::history(bool file, const QString &explicitPath) {
     dlg.exec();
 }
 
+void ProjectWindow::applyExtensions(bool force) {
+    rebuildExtensions(force);
+    if (runController) runController->refreshProviders();
+    for (int i = 0; i < tabs->count(); ++i)
+        if (auto editor = dynamic_cast<Editor *>(tabs->widget(i))) editor->refreshLanguages();
+}
 void ProjectWindow::rebuildExtensions(bool force) {
     auto issues = languages::reload(force);
     issues.append(plugins::reload(force));
@@ -97,54 +104,11 @@ void ProjectWindow::rebuildExtensions(bool force) {
     languageVersion = languages::registry().generation();
     pluginVersion = plugins::registry().generation();
     extensions->clear();
-    extensions->addAction("加载扩展目录…", this, [this] {
-        auto directory = QFileDialog::getExistingDirectory(this, "选择命令插件、语言包或运行类型扩展");
-        if (directory.isEmpty())
-            return;
-        auto type = QFileInfo::exists(directory + "/launch.json")     ? QString("launchProviders")
-                    : QFileInfo::exists(directory + "/language.json") ? QString("languages")
-                                                                      : QString("plugins");
-        auto list = QSettings().value(type).toStringList();
-        if (!list.contains(directory))
-            list << directory;
-        auto errors = type == "launchProviders" ? launches::Registry(list).errors()
-                      : type == "languages"     ? languages::registry().reload(list, true)
-                                                : plugins::registry().reload(list, true);
-        if (!errors.isEmpty()) {
-            QMessageBox::warning(this, "扩展加载失败", errors.join("\n"));
-            return;
-        }
-        QSettings().setValue(type, list);
-        rebuildExtensions();
-        if (runController)
-            runController->refreshProviders();
-        for (auto editor : docs.keys())
-            editor->refreshLanguages();
+    extensions->addAction("扩展管理…", this, [this] {
+        extensionmanager::Dialog dialog(this);
+        dialog.exec();
+        QTimer::singleShot(0, this, [this] { applyExtensions(true); });
     });
-    extensions->addAction("刷新扩展", this, [this] {
-        rebuildExtensions(true);
-        if (runController)
-            runController->refreshProviders();
-        for (auto editor : docs.keys())
-            editor->refreshLanguages();
-    });
-    auto remove = extensions->addMenu("移除扩展");
-    for (auto type : {QString("languages"), QString("plugins"), QString("launchProviders")})
-        for (auto directory : QSettings().value(type).toStringList()) {
-            auto action = remove->addAction(QFileInfo(directory).fileName());
-            action->setToolTip(directory);
-            connect(action, &QAction::triggered, this, [this, type, directory] {
-                auto list = QSettings().value(type).toStringList();
-                list.removeAll(directory);
-                QSettings().setValue(type, list);
-                rebuildExtensions(true);
-                if (runController)
-                    runController->refreshProviders();
-                for (auto editor : docs.keys())
-                    editor->refreshLanguages();
-            });
-        }
-    remove->setEnabled(!remove->actions().isEmpty());
     extensions->addSeparator();
     for (const auto &command : plugins::registry().commands()) {
         auto action = extensions->addAction(command.title, this, [this, command] {

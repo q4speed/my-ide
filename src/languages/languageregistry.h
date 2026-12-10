@@ -10,6 +10,7 @@ struct Definition {
 };
 class Registry {
     QList<Definition> custom;
+    QStringList disabledBuiltins;
     QStringList attempted, errors;
     bool initialized = false;
     quint64 version = 0;
@@ -17,8 +18,11 @@ class Registry {
   public:
     QStringList reload(const QStringList &, bool force = false);
     Definition match(const QString &) const;
+    void setDisabledBuiltins(const QStringList &);
+    void retainDirectories(const QStringList &);
     quint64 generation() const { return version; }
 };
+QList<Definition> builtinDefinitions();
 Registry &registry();
 QStringList reload(bool force = false);
 } // namespace languages

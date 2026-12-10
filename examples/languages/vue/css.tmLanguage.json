@@ -1,0 +1,56 @@
+{
+  "scopeName": "source.css",
+  "patterns": [
+    {
+      "name": "comment.block",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "comment.line",
+      "match": "(?<!:)//[^\\n]*"
+    },
+    {
+      "name": "string.quoted.double",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.single",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "keyword.control",
+      "match": "@[\\w-]+"
+    },
+    {
+      "name": "entity.other.attribute-name",
+      "match": "--?[\\w-]+(?=\\s*:)|[a-zA-Z][\\w-]*(?=\\s*:)"
+    },
+    {
+      "name": "constant.numeric",
+      "match": "#[0-9A-Fa-f]{3,8}\\b|(?<![\\w-])-?\\d+(?:\\.\\d+)?(?:%|px|em|rem|vh|vw|s|ms|deg)?\\b"
+    },
+    {
+      "name": "entity.name.function",
+      "match": "[\\w-]+(?=\\s*\\()"
+    },
+    {
+      "name": "meta.directive",
+      "match": "\\$[\\w-]+|@[\\w-]+"
+    }
+  ]
+}

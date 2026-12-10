@@ -53,6 +53,7 @@ class Registry {
     QList<Type> types() const { return registered; }
     Type type(const QString &) const;
     QStringList errors() const { return errors_; }
+    void retainDirectories(const QStringList &);
     bool recognizes(const QString &, const QString &text = {}) const;
     QStringList choices(const Config &, const QString &root, const QString &key, QString &error,
                         processes::Cancellation = {}) const;

@@ -1,5 +1,6 @@
 #include "layoutstate.h"
 #include "editor.h"
+#include "editorpresentation.h"
 #include "markdownpreview.h"
 #include "appearance.h"
 #include "editorcommands.h"
@@ -249,26 +250,12 @@ void Editor::configureSyntax(QsciScintilla* target,const QString& path,bool orig
         else if (ext == "md" || ext == "markdown")
             lex = new QsciLexerMarkdown(target);
     }
-    QColor paper(original?"#232a32":"#171c22"), ink("#e5e9ef");
-    auto tone=[original](QColor color){
-        if(!original)return color;
-        QColor grey("#9ba6b2");
-        return QColor(qRound(color.red()*.72+grey.red()*.28),qRound(color.green()*.72+grey.green()*.28),qRound(color.blue()*.72+grey.blue()*.28));
-    };
+    const auto paper = editorpresentation::paper(original);
     auto font = appearance::codeFont();
     if (lex) {
-        lex->setDefaultPaper(paper);
-        lex->setPaper(paper);
         lex->setFont(font);
-        for (int i = 0; i < 128; ++i) {
-            auto name = lex->description(i).toLower();
-            auto color = name.contains("comment")                              ? QColor("#85988d")
-                         : name.contains("string") || name.contains("quote")   ? QColor("#b3d79a")
-                         : name.contains("keyword") || name.contains("header") ? QColor("#aebcfc")
-                         : name.contains("number")                             ? QColor("#e7b48d")
-                                                                               : ink;
-            lex->setColor(tone(color), i);
-        }
+        editorpresentation::lexer(lex, original);
+        if (auto cpp = qobject_cast<QsciLexerCPP *>(lex)) cpp->setStylePreprocessor(true);
     }
     target->setLexer(lex);
     if(lex)for(auto it=definition.keywords.cbegin();it!=definition.keywords.cend();++it){auto base=lex->keywords(it.key()+1);auto value=QByteArray(base?base:"")+" "+it.value().join(' ').toUtf8();target->SendScintilla(QsciScintilla::SCI_SETKEYWORDS,it.key(),value.constData());}
@@ -276,11 +263,13 @@ void Editor::configureSyntax(QsciScintilla* target,const QString& path,bool orig
         old->deleteLater();
     if (!lex) {
         target->setPaper(paper);
-        target->setColor(tone(ink));
+        target->setColor(editorpresentation::tone(QColor("#bcbec4"),original));
         target->setFont(font);
     }
-    target->setMarginsBackgroundColor(paper);
-    target->setMarginsForegroundColor(QColor("#818c9b"));
+    editorpresentation::surface(target, original);
+    const bool cpp = definition.lexer == "cpp" && !definition.grammar;
+    editorpresentation::functions(target, cpp, original);
+    if (original) editorpresentation::functions(originalView, cpp, true);
 }
 void Editor::configureChangeMarkers(){
     const int lineHeight=qMax(8,int(code->SendScintilla(QsciScintilla::SCI_TEXTHEIGHT,0)));
@@ -389,6 +378,8 @@ void Editor::configureOriginalStyles(){
         originalView->SendScintilla(QsciScintilla::SCI_STYLESETITALIC,style,leftCode->SendScintilla(QsciScintilla::SCI_STYLEGETITALIC,style));
     }
     originalView->setPaper(back);
+    editorpresentation::surface(originalView, true);
+    originalView->setIndentationGuidesBackgroundColor(back);
 }
 QByteArray Editor::originalStyles(const Hunk& h)const{
     auto bytes=h.old.join('\n').toUtf8();QByteArray styles(bytes.size(),0);

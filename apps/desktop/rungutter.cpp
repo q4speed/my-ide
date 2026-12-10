@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "extensionstate.h"
 #include "rungutter.h"
 #include "appearance.h"
 #include "latesttask.h"
@@ -56,6 +57,7 @@ struct RunGutter::Impl {
         timer.setSingleShot(true);
         timer.setInterval(220);
         task = new LatestTask<Input, Output>(api, &discoveryPool(), [](auto input, auto token) {
+            input.previous.retainDirectories(input.directories);
             launches::Registry candidate(input.directories);
             auto registry = candidate.errors().isEmpty() ? candidate : input.previous;
             auto result = registry.discover(input.file, input.text, token);
@@ -78,7 +80,7 @@ struct RunGutter::Impl {
         };
         QObject::connect(code, &QsciScintilla::textChanged, api, [this] { invalidate(); });
         QObject::connect(&timer, &QTimer::timeout, api, [this] {
-            auto dirs = QSettings().value("launchProviders").toStringList();
+            auto dirs = extensionstate::directories("launchProviders");
             if (file.isEmpty() || !api->activate || code->length() > 1024 * 1024)
                 return;
             auto text = code->text();

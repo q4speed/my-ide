@@ -164,6 +164,11 @@ Type Registry::type(const QString &id) const {
             return t;
     return {};
 }
+void Registry::retainDirectories(const QStringList &directories) {
+    QStringList canonical;
+    for (const auto &path : directories) canonical << QFileInfo(path).canonicalFilePath();
+    registered.removeIf([&](const Type &type) { return type.external && !canonical.contains(type.directory); });
+}
 bool Registry::recognizes(const QString &file, const QString &text) const {
     if (!scriptHeader(file, text).type.isEmpty())
         return true;

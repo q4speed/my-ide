@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "pluginregistry.h"
+#include "extensionstate.h"
 namespace plugins {
 QStringList Registry::reload(const QStringList &directories, bool force) {
     if (initialized && attempted == directories && !force)
@@ -49,12 +50,21 @@ QStringList Registry::reload(const QStringList &directories, bool force) {
     }
     return errors;
 }
+void Registry::retainDirectories(const QStringList &directories) {
+    QStringList canonical;
+    for (const auto &path : directories) canonical << QFileInfo(path).canonicalFilePath();
+    auto before = commands_.size();
+    commands_.removeIf([&](const Command &command) { return !canonical.contains(command.directory); });
+    if (before != commands_.size()) ++version;
+}
 Registry &registry() {
     static Registry value;
     return value;
 }
 QStringList reload(bool force) {
-    return registry().reload(QSettings().value("plugins").toStringList(), force);
+    auto directories = extensionstate::directories("plugins");
+    registry().retainDirectories(directories);
+    return registry().reload(directories, force);
 }
 processes::Result invoke(const Command &command, QString selection, processes::Cancellation cancel) {
     if (selection.size() > 128 * 1024)

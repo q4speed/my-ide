@@ -15,6 +15,7 @@ class Registry {
     QStringList reload(const QStringList &, bool force = false);
     const QList<Command> &commands() const { return commands_; }
     quint64 generation() const { return version; }
+    void retainDirectories(const QStringList &);
 };
 Registry &registry();
 QStringList reload(bool force = false);

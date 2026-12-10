@@ -20,7 +20,9 @@ class SyntaxLexer final : public QsciLexerCustom {
     ~SyntaxLexer() override;
     const char *language() const override { return "Language pack"; }
     QString description(int style) const override {
-        return QStringList{"text", "keyword", "string", "comment", "number", "escape"}.value(style);
+        return QStringList{"text", "keyword",  "string",    "comment", "number",   "escape",
+                           "tag",  "function", "attribute", "type",    "directive"}
+            .value(style);
     }
     void styleText(int start, int end) override;
     void setEditor(QsciScintilla *) override;

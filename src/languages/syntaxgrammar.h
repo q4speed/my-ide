@@ -9,13 +9,14 @@ struct Rule {
     QList<int> children;
     int style = -1;
     bool region = false;
+    int contentStyle = -2; // -2 inherits region name; contentName can reset to surrounding text.
 };
 struct Grammar {
     QList<Rule> rules;
     QList<int> roots;
     QString error;
 };
-std::shared_ptr<const Grammar> compile(const QJsonObject &);
+std::shared_ptr<const Grammar> compile(const QJsonObject &, const QHash<QString, QJsonObject> &embedded = {});
 struct Line {
     QByteArray text, styles;
     QList<int> state;

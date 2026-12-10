@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "languageregistry.h"
+#include "extensionstate.h"
+static void initializeLanguageResources() { Q_INIT_RESOURCE(builtin_languages); }
 namespace languages {
 namespace {
 QJsonObject json(const QString &path, QString &error) {
@@ -20,8 +22,49 @@ QStringList strings(QJsonArray array) {
         values << value.toString();
     return values;
 }
+std::shared_ptr<const syntax::Grammar> loadGrammar(const QString &directory, const QJsonObject &spec,
+                                                   QString &error) {
+    auto root = directory.startsWith(":") ? directory : QFileInfo(directory).canonicalFilePath();
+    auto read = [&](QString relative) {
+        auto path = QDir(root).filePath(relative);
+        path = root.startsWith(":") ? QDir::cleanPath(path) : QFileInfo(path).canonicalFilePath();
+        if (relative.isEmpty() || root.isEmpty() || !path.startsWith(root + "/") ||
+            !QFileInfo(path).isFile()) {
+            error = "语法文件必须位于语言包目录内：" + relative;
+            return QJsonObject{};
+        }
+        return json(path, error);
+    };
+    auto object = read(spec["path"].toString());
+    QHash<QString, QJsonObject> sources;
+    auto imports = spec["embeddedGrammars"].toObject();
+    if (imports.size() > 16)
+        error = "嵌入语法数量超过 16 个。";
+    if (!error.isEmpty())
+        return {};
+    for (auto it = imports.begin(); it != imports.end(); ++it) {
+        sources[it.key()] = read(it.value().toString());
+        if (!error.isEmpty())
+            return {};
+    }
+    auto grammar = syntax::compile(object, sources);
+    if (!grammar->error.isEmpty())
+        error = grammar->error;
+    return grammar;
+}
+Definition vue() {
+    static Definition definition = [] {
+        initializeLanguageResources();
+        QString error;
+        auto manifest = json(":/languages/language.json", error);
+        auto grammar = loadGrammar(":/languages", manifest["syntax"].toObject(), error);
+        return Definition{"vue", "Vue", {}, {}, {".vue"}, {}, {}, grammar};
+    }();
+    return definition;
+}
 QList<Definition> builtins() {
     return {
+        vue(),
         {"cpp", "C/C++", "cpp", {}, {".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".go", ".rs"}, {}, {}, {}},
         {"python", "Python", "python", {}, {".py"}, {}, {}, {}},
         {"java", "Java", "java", {}, {".java"}, {}, {}, {}},
@@ -77,16 +120,7 @@ QStringList Registry::reload(const QStringList &directories, bool force) {
         if (spec.contains("regexEngine") && spec["regexEngine"].toString() != "qt")
             error = "当前仅支持 Qt 正则表达式语法。";
         if (spec["kind"] == "textmate") {
-            auto grammarPath =
-                QFileInfo(QDir(directory).filePath(spec["path"].toString())).canonicalFilePath();
-            if (root.isEmpty() || !grammarPath.startsWith(root + "/") || !QFileInfo(grammarPath).isFile())
-                error = "语法文件必须位于语言包目录内。";
-            else {
-                auto grammar = json(grammarPath, error);
-                item.grammar = syntax::compile(grammar);
-                if (!item.grammar->error.isEmpty())
-                    error = item.grammar->error;
-            }
+            item.grammar = loadGrammar(directory, spec, error);
         } else if (spec["kind"] == "lexilla") {
             item.lexer = spec["lexer"].toString();
             if (!QStringList{"cpp", "python", "java", "javascript", "bash", "sql", "html", "css", "json",
@@ -120,7 +154,7 @@ QStringList Registry::reload(const QStringList &directories, bool force) {
 }
 Definition Registry::match(const QString &path) const {
     auto all = custom;
-    all.append(builtins());
+    for (const auto &item : builtins()) if (!disabledBuiltins.contains(item.id)) all << item;
     auto filename = QFileInfo(path).fileName();
     for (const auto &item : all)
         if (item.filenames.contains(filename))
@@ -135,11 +169,25 @@ Definition Registry::match(const QString &path) const {
             }
     return picked;
 }
+QList<Definition> builtinDefinitions() { return builtins(); }
+void Registry::setDisabledBuiltins(const QStringList &ids) {
+    if (disabledBuiltins == ids) return;
+    disabledBuiltins = ids;
+    ++version;
+}
+void Registry::retainDirectories(const QStringList &directories) {
+    auto before = custom.size();
+    custom.removeIf([&](const Definition &item) { return !directories.contains(item.source); });
+    if (before != custom.size()) ++version;
+}
 Registry &registry() {
     static Registry value;
     return value;
 }
 QStringList reload(bool force) {
-    return registry().reload(QSettings().value("languages").toStringList(), force);
+    auto directories = extensionstate::directories("languages");
+    registry().setDisabledBuiltins(QSettings().value(extensionstate::key("builtinLanguages")).toStringList());
+    registry().retainDirectories(directories);
+    return registry().reload(directories, force);
 }
 } // namespace languages

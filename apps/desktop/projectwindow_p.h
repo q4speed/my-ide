@@ -86,6 +86,7 @@ class ProjectWindow : public QMainWindow {
     void refreshTreeColors();
     void history(bool file, const QString &explicitPath = QString());
     void rebuildExtensions(bool force = false);
+    void applyExtensions(bool force = false);
     AsyncTasks *extensionTasks;
     quint64 languageVersion = 0, pluginVersion = 0;
     QString lastExtensionError;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "extensionstate.h"
 #include "runcontroller.h"
 #include "activityicons.h"
 #include "configstore.h"
@@ -16,7 +17,7 @@ QThreadPool &preparePool() {
     return p;
 }
 launches::Registry providers() {
-    return launches::Registry(QSettings().value("launchProviders").toStringList());
+    return launches::Registry(extensionstate::directories("launchProviders"));
 }
 } // namespace
 struct RunController::Impl {
@@ -153,6 +154,7 @@ struct RunController::Impl {
         return c;
     }
     void reload(QString chosen = {}) {
+        registry.retainDirectories(extensionstate::directories("launchProviders"));
         auto candidate = providers();
         if (candidate.errors().isEmpty())
             registry = std::move(candidate);

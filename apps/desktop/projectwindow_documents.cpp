@@ -41,13 +41,16 @@ void ProjectWindow::setSessionActive(bool active, const QStringList &opened) {
                 dialog->hide();
         return;
     }
+    auto extensionRevision = qApp->property("extensionsRevision").toULongLong();
+    if (property("extensionRevision").toULongLong() != extensionRevision) {
+        setProperty("extensionRevision", extensionRevision);
+        applyExtensions(true);
+    }
     languages::reload();
     plugins::reload();
     if (languageVersion != languages::registry().generation() ||
         pluginVersion != plugins::registry().generation()) {
-        rebuildExtensions();
-        for (auto editor : docs.keys())
-            editor->refreshLanguages();
+        applyExtensions();
     }
     auto revision = qApp->property("preferencesRevision").toLongLong();
     if (preferencesRevision != revision) {

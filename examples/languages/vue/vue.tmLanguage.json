@@ -1,0 +1,125 @@
+{
+  "scopeName": "source.vue",
+  "patterns": [
+    {
+      "name": "comment.block",
+      "begin": "<!--",
+      "end": "-->"
+    },
+    {
+      "name": "entity.name.tag",
+      "begin": "(?i)<script\\b",
+      "end": "(?i)</script\\s*>",
+      "patterns": [
+        {
+          "name": "entity.name.tag",
+          "begin": "(?i)(?<=<script)\\b",
+          "end": ">",
+          "patterns": [
+            {
+              "name": "meta.directive",
+              "match": "(?:v-[\\w:-]+|[:@#][\\w:.-]+)(?:\\.[\\w-]+)*"
+            },
+            {
+              "name": "entity.other.attribute-name",
+              "match": "[A-Za-z_][\\w:-]*(?=\\s*=)"
+            },
+            {
+              "name": "string.quoted.double",
+              "begin": "\"",
+              "end": "\""
+            },
+            {
+              "name": "string.quoted.single",
+              "begin": "'",
+              "end": "'"
+            }
+          ],
+          "contentName": "text"
+        },
+        {
+          "include": "source.js"
+        }
+      ],
+      "contentName": "text"
+    },
+    {
+      "name": "entity.name.tag",
+      "begin": "(?i)<style\\b",
+      "end": "(?i)</style\\s*>",
+      "patterns": [
+        {
+          "name": "entity.name.tag",
+          "begin": "(?i)(?<=<style)\\b",
+          "end": ">",
+          "patterns": [
+            {
+              "name": "meta.directive",
+              "match": "(?:v-[\\w:-]+|[:@#][\\w:.-]+)(?:\\.[\\w-]+)*"
+            },
+            {
+              "name": "entity.other.attribute-name",
+              "match": "[A-Za-z_][\\w:-]*(?=\\s*=)"
+            },
+            {
+              "name": "string.quoted.double",
+              "begin": "\"",
+              "end": "\""
+            },
+            {
+              "name": "string.quoted.single",
+              "begin": "'",
+              "end": "'"
+            }
+          ],
+          "contentName": "text"
+        },
+        {
+          "include": "source.css"
+        }
+      ],
+      "contentName": "text"
+    },
+    {
+      "name": "keyword.control",
+      "begin": "\\{\\{",
+      "end": "\\}\\}",
+      "patterns": [
+        {
+          "include": "source.js"
+        }
+      ],
+      "contentName": "text"
+    },
+    {
+      "name": "entity.name.tag",
+      "begin": "</?[A-Za-z][\\w:.-]*",
+      "end": "/?>",
+      "patterns": [
+        {
+          "name": "meta.directive",
+          "match": "(?:v-[\\w:-]+|[:@#][\\w:.-]+)(?:\\.[\\w-]+)*"
+        },
+        {
+          "name": "entity.other.attribute-name",
+          "match": "[A-Za-z_][\\w:-]*(?=\\s*=)"
+        },
+        {
+          "name": "string.quoted.double",
+          "begin": "\"",
+          "end": "\""
+        },
+        {
+          "name": "string.quoted.single",
+          "begin": "'",
+          "end": "'"
+        }
+      ],
+      "contentName": "text"
+    },
+    {
+      "name": "constant.character.escape",
+      "match": "&(?:\\w+|#\\d+|#x[0-9A-Fa-f]+);"
+    }
+  ]
+}

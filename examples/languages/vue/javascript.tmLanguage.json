@@ -1,0 +1,63 @@
+{
+  "scopeName": "source.js",
+  "patterns": [
+    {
+      "name": "comment.block",
+      "begin": "/\\*",
+      "end": "\\*/"
+    },
+    {
+      "name": "comment.line",
+      "match": "//[^\\n]*"
+    },
+    {
+      "name": "string.quoted.double",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "string.quoted.single",
+      "begin": "'",
+      "end": "'|$",
+      "patterns": [
+        {
+          "name": "constant.character.escape",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "string.template",
+      "begin": "`",
+      "end": "`",
+      "patterns": [
+        {
+          "name": "constant.character.escape",
+          "match": "\\\\."
+        }
+      ]
+    },
+    {
+      "name": "keyword.control",
+      "match": "\\b(?:import|from|export|default|const|let|var|function|return|if|else|for|while|new|class|extends|async|await|try|catch|throw|switch|case|break|typeof|instanceof|in|of|void|delete|this|super|interface|type|enum|implements|readonly|public|private|protected|declare|as|satisfies|keyof|infer|abstract|namespace|true|false|null|undefined)\\b"
+    },
+    {
+      "name": "entity.name.type",
+      "match": "\\b(?:string|number|boolean|unknown|never|any|void|object)\\b"
+    },
+    {
+      "name": "constant.numeric",
+      "match": "\\b(?:0[xX][0-9a-fA-F]+|\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)\\b"
+    },
+    {
+      "name": "entity.name.function",
+      "match": "[\\p{L}_$][\\p{L}\\p{N}_$]*(?=\\s*\\()"
+    }
+  ]
+}

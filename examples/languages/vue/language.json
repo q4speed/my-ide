@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "simple.vue",
+  "name": "Vue",
+  "extensions": [
+    ".vue"
+  ],
+  "syntax": {
+    "kind": "textmate",
+    "path": "vue.tmLanguage.json",
+    "embeddedGrammars": {
+      "source.js": "javascript.tmLanguage.json",
+      "source.css": "css.tmLanguage.json"
+    }
+  }
+}

@@ -7,13 +7,14 @@ root = Path(__file__).resolve().parents[1]
 cmake = (root / "CMakeLists.txt").read_text()
 allowed = {
     "ide_review": set(),
+    "ide_extension_state": {"Qt6::Core"},
     "ide_file_tree": {"Qt6::Core"},
     "ide_terminal": {"ide_process", "Qt6::Core", "util"},
     "ide_launch": {"ide_process", "Qt6::Core"},
     "ide_process": {"Qt6::Core"},
     "ide_git_core": {"ide_process", "Qt6::Core"},
-    "ide_extensions": {"ide_process", "Qt6::Core"},
-    "ide_languages": {"Qt6::Core"},
+    "ide_extensions": {"ide_process", "ide_extension_state", "Qt6::Core"},
+    "ide_languages": {"ide_extension_state", "Qt6::Core"},
     "ide_history": {"Qt6::Core", "SQLite3::SQLite3"},
     "ide_documents": {"Qt6::Core"},
     "ide_comparison": {"ide_git_core", "Qt6::Core"},

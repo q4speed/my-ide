@@ -110,3 +110,11 @@ Push Plan 固定完整目标 URL、源提交 OID、目标 ref；执行不重新�
 Python/Shell 的保守入口识别位于 `src/launch/scriptdiscovery.cpp`，只读取源码值，不执行项目代码；位置以 UTF-16 偏移返回，界面复用 RunGutter。Shell/Python 解释器解析属于启动提供者，显式路径优先；自动选择及准备错误经统一启动管线处理。源码图标、Current File 和保存配置复用相同计划解析，能力不足的类型不显示 Debug 菜单。
 
 Run 的 ProcessLogView 复用 LogView 的链接展示，维护只读输出与可编辑 stdin 尾部的边界。输出批量刷入时暂存并还原输入草稿与光标，按字符和行数限制历史；键盘、粘贴和 IME 只能编辑输入尾部。Console 仍以 QProcess 管理运行、停止和重启，不将普通 Run 伪装成 PTY；Terminal 的 VT/PTY 实现保持独立。Run/Debug 共用工具栏右侧会话搜索，状态由可用控制按钮及结束日志表达。
+
+`apps/desktop/editorpresentation.*` 集中管理编辑器语法角色颜色、旧文灰化、缩进线和 C/C++ 可见区域函数提示。函数提示独立于语言分析层，使用 indicator 20 且不修改文档；按 20ms 合并刷新，每次最多 64 KiB，不全量扫描大型文档，也不宣称语义解析能力。编辑器、只读对照与旧代码弹层共用规则，字体/行距仍由 appearance 管理。
+
+Vue 使用随 `ide_languages` 静态资源打包的描述式语言包；`embeddedGrammars` 将显式声明的包内 grammar 按 scope 隔离后编译成一份受限状态机，复用原有逐行后台解析和版本检查。资源由语言注册模块初始化，与桌面控件无依赖；示例包同内置资源共用源文件，第三方可加载覆盖。区块的 contentName 分离分隔符与内文样式，不在 Editor 内硬编码 Vue 扫描逻辑。
+
+`ide_extension_state` 是仅依赖 Qt Core 的头文件接口，供语言和命令注册模块读取统一的启停偏好。它不依赖 Widgets、不执行扩展，也不改变既有目录注册键；架构检查明确约束这个依赖。语言注册表支持按内置 ID 禁用，语言/命令注册表先剔除已禁用目录再尝试事务重载；运行注册表也在保留旧版本前剔除已禁用提供者，避免错误回退让已禁用扩展复活。
+
+`apps/desktop/extensionmanager.*` 负责扩展清单列表、来源/版本/错误展示和本地注册编排，复用现有注册器验证而不另造插件执行器。`ProjectWindow::applyExtensions` 统一刷新菜单、运行提供者、普通编辑页及历史预览；全局修订使其他项目切回时应用变更。列表列宽和详情分隔条接入 layoutstate，界面沿用统一主题。
