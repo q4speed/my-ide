@@ -10,7 +10,7 @@ class Group {
   public:
     Group();
     ~Group();
-    void configure(QProcess &);
+    void configure(QProcess &, int terminalSlave = -1, void *pseudoConsole = nullptr);
     QString started(QProcess &);
     bool alive() const;
     void terminate(QProcess &);

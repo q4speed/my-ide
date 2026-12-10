@@ -22,21 +22,27 @@ class Managed final : public QProcess {
     int grace = 900;
 
   public:
-    explicit Managed(QObject *owner) : QProcess(&supervisor()) {
+    explicit Managed(QObject *owner, int terminalSlave = -1, void *pseudoConsole = nullptr)
+        : QProcess(&supervisor()) {
         supervisor().all.insert(this);
         connect(this, &QObject::destroyed, &supervisor(), [this] { supervisor().all.remove(this); });
-        group.configure(*this);
+        group.configure(*this, terminalSlave, pseudoConsole);
         timer.setInterval(50);
         connect(&timer, &QTimer::timeout, this, [this] { poll(); });
         connect(this, &QProcess::started, this, [this] {
             auto error = group.started(*this);
             if (!error.isEmpty())
                 setProperty("supervisionError", error);
-            timer.start();
-            if (stopping)
+            if (stopping) {
                 group.terminate(*this);
+                timer.start();
+            }
         });
-        connect(this, &QProcess::finished, this, [this] { poll(); });
+        connect(this, &QProcess::finished, this, [this] {
+            poll();
+            if (alive())
+                timer.start();
+        });
         connect(owner, &QObject::destroyed, this, [this] {
             orphan = true;
             requestStop(900, true);
@@ -92,14 +98,24 @@ Supervisor::~Supervisor() {
     all.clear();
 }
 } // namespace
-QProcess *create(QObject *owner) {
-    Q_ASSERT(QThread::currentThread() == qApp->thread());
+namespace {
+void registerShutdown() {
     static bool connected = false;
     if (!connected) {
         connected = true;
         QObject::connect(qApp, &QCoreApplication::aboutToQuit, qApp, [] { shutdown(); });
     }
+}
+} // namespace
+QProcess *create(QObject *owner) {
+    Q_ASSERT(QThread::currentThread() == qApp->thread());
+    registerShutdown();
     return new Managed(owner);
+}
+QProcess *createTerminal(QObject *owner, int terminalSlave, void *pseudoConsole) {
+    Q_ASSERT(QThread::currentThread() == qApp->thread());
+    registerShutdown();
+    return new Managed(owner, terminalSlave, pseudoConsole);
 }
 void stop(QProcess *process, int graceMs, bool sendTerminate) {
     if (auto managed = dynamic_cast<Managed *>(process))

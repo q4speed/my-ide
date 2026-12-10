@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "layoutstate.h"
 #include "gitlogpanel.h"
+#include "changedfilesview.h"
 #include "activityicons.h"
 #include "appearance.h"
 #include "latesttask.h"
@@ -27,7 +28,8 @@ struct GitLogPanel::Impl {
     int limit = 200;
     bool updating = false;
     gitlog::Detail selected;
-    QTreeWidget *branches, *commits, *files;
+    QTreeWidget *branches, *commits;
+    ChangedFilesView *files;
     QLineEdit *filter;
     QLabel *status, *details, *scope;
     QToolButton *more;
@@ -82,11 +84,11 @@ struct GitLogPanel::Impl {
         commits->setColumnWidth(1, 150);
         commits->setColumnWidth(2, 150);
         commits->hideColumn(3);
-        files = new QTreeWidget;
+        files = new ChangedFilesView;
         files->setObjectName("gitLogFiles");
         files->setHeaderLabel("Changed files");
         files->setUniformRowHeights(true);
-        for (auto view : {branches, commits, files}) {
+        for (QTreeView *view : QList<QTreeView*>{branches, commits, files}) {
             view->setProperty("role", "panelView");
             view->setFrameShape(QFrame::NoFrame);
         }
@@ -141,20 +143,13 @@ struct GitLogPanel::Impl {
             details->clear();
             detailTask->submit({root, item->data(0, Qt::UserRole).toString()});
         });
-        QObject::connect(files, &QTreeWidget::itemDoubleClicked, view, [this](QTreeWidgetItem *item, int) {
-            if (!item || !item->data(0, Qt::UserRole).isValid())
-                return;
-            auto relative = item->data(0, Qt::UserRole).toString();
-            auto absolute = QDir::cleanPath(QDir(root).absoluteFilePath(relative));
-            if (relative.isEmpty() || QDir::isAbsolutePath(relative) || relative == ".." ||
-                relative.startsWith("../"))
-                return;
-            if (!QFileInfo(absolute).isFile()) {
-                status->setText("当前工作区中不存在此文件：" + relative);
-                return;
-            }
-            if (view->openFile)
-                view->openFile(absolute);
+        QObject::connect(files, &QTreeView::doubleClicked, view, [this](const QModelIndex &item) {
+            if (!item.data(Qt::UserRole).isValid())return;
+            auto relative=item.data(Qt::UserRole).toString();
+            auto absolute=QDir::cleanPath(QDir(root).absoluteFilePath(relative));
+            if(relative.isEmpty()||QDir::isAbsolutePath(relative)||relative==".."||relative.startsWith("../"))return;
+            if(!QFileInfo(absolute).isFile()){status->setText("当前工作区中不存在此文件："+relative);return;}
+            if(view->openFile)view->openFile(absolute);
         });
     }
     void load() {
@@ -262,32 +257,12 @@ struct GitLogPanel::Impl {
         selected = std::move(value);
         updating = true;
         files->clear();
-        QHash<QString, QTreeWidgetItem *> folders;
-        for (const auto &file : selected.files) {
-            if (!path.isEmpty() && file.path != path && !file.path.startsWith(path + "/"))
-                continue;
-            auto parts = file.path.split('/');
-            QString key;
-            QTreeWidgetItem *parent = nullptr;
-            for (int i = 0; i + 1 < parts.size(); ++i) {
-                key += (key.isEmpty() ? QString{} : "/") + parts[i];
-                if (!folders.contains(key)) {
-                    auto item = parent ? new ProjectTreeItem(parent, {parts[i]})
-                                       : new ProjectTreeItem(files, {parts[i]});
-                    item->setIcon(0, projectIcon(parts[i], true));
-                    folders[key] = item;
-                }
-                parent = folders[key];
-            }
-            auto item = parent ? new ProjectTreeItem(parent, {parts.last()})
-                               : new ProjectTreeItem(files, {parts.last()});
-            item->setData(0, Qt::UserRole, file.path);
-            item->setToolTip(0, file.path);
-            item->setIcon(0, projectIcon(file.path, false));
-            item->setForeground(0, theme::gitFileColor(file.status));
+        QList<filetree::Entry> entries;entries.reserve(selected.files.size());
+        for(const auto &file:selected.files){
+            if(!path.isEmpty()&&file.path!=path&&!file.path.startsWith(path+"/"))continue;
+            entries<<filetree::Entry{file.path,file.status,{}};
         }
-        files->sortItems(0, Qt::AscendingOrder);
-        files->expandAll();
+        files->setEntries(QFileInfo(root).fileName(),std::move(entries));
         updating = false;
         auto message = selected.message.left(600);
         if (selected.message.size() > 600)

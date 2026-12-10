@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projectwindow_p.h"
+#include "terminalview.h"
 bool ProjectWindow::confirmProjectClose() {
     if (!canClose())
         return false;
@@ -59,8 +60,8 @@ void ProjectWindow::setSessionActive(bool active, const QStringList &opened) {
             static_cast<Editor *>(tabs->widget(i))->applyFont();
         for (auto view : console->findChildren<QPlainTextEdit *>())
             view->setFont(appearance::codeFont());
-        for (auto input : console->findChildren<QLineEdit *>("terminalInput"))
-            input->setFont(appearance::codeFont());
+        for (auto view : console->findChildren<TerminalView *>())
+            view->applyFont();
         tree->setIconSize(QSize(appearance::points() + 5, appearance::points() + 5));
     }
     if (!was)

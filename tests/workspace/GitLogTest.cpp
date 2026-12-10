@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "changedfilesview.h"
 #include "gitlogpanel.h"
 #include "logmodel.h"
 #include "projectwindow_p.h"
@@ -82,31 +83,39 @@ int main(int argc, char **argv) {
         panel.resize(1180, 650);
         panel.show();
         auto commits = panel.findChild<QTreeWidget *>("gitCommits");
-        auto files = panel.findChild<QTreeWidget *>("gitLogFiles");
+        auto files = panel.findChild<ChangedFilesView *>("gitLogFiles");
         check(!panel.findChild<QPlainTextEdit *>("gitLogPatch"), "bottom diff preview removed");
-        check(await([&] { return commits->topLevelItemCount() == 2 && files->topLevelItemCount() > 0; }),
+        check(await([&] {
+                  return commits->topLevelItemCount() == 2 && !files->loading() &&
+                         files->findPath("new/literal[1].txt").isValid();
+              }),
               "panel loads changed files asynchronously");
         QString opened;
-        auto header=commits->header();
-        check(!header->stretchLastSection(),"Git Log has no forced last-column fill");
-        for(int column=0;column<3;++column)
-            check(header->sectionResizeMode(column)==QHeaderView::Interactive,"Git Log columns are individually draggable");
-        int originalCommit=header->sectionSize(0),originalAuthor=header->sectionSize(1),originalDate=header->sectionSize(2);
-        QTest::mousePress(header->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(header->sectionViewportPosition(2)+originalDate-1,10));
-        header->resizeSection(2,originalDate+40);QTest::qWait(20);
-        QTest::mouseRelease(header->viewport(),Qt::LeftButton,Qt::NoModifier,QPoint(header->sectionViewportPosition(2)+originalDate+39,10));QTest::qWait(20);
-        check(header->sectionSize(0)==originalCommit&&header->sectionSize(1)==originalAuthor,"dragging Date cannot shrink Commit or move Author");
+        auto header = commits->header();
+        check(!header->stretchLastSection(), "Git Log has no forced last-column fill");
+        for (int column = 0; column < 3; ++column)
+            check(header->sectionResizeMode(column) == QHeaderView::Interactive,
+                  "Git Log columns are individually draggable");
+        int originalCommit = header->sectionSize(0), originalAuthor = header->sectionSize(1),
+            originalDate = header->sectionSize(2);
+        QTest::mousePress(header->viewport(), Qt::LeftButton, Qt::NoModifier,
+                          QPoint(header->sectionViewportPosition(2) + originalDate - 1, 10));
+        header->resizeSection(2, originalDate + 40);
+        QTest::qWait(20);
+        QTest::mouseRelease(header->viewport(), Qt::LeftButton, Qt::NoModifier,
+                            QPoint(header->sectionViewportPosition(2) + originalDate + 39, 10));
+        QTest::qWait(20);
+        check(header->sectionSize(0) == originalCommit && header->sectionSize(1) == originalAuthor,
+              "dragging Date cannot shrink Commit or move Author");
         int opens = 0;
         panel.openFile = [&](QString path) {
             opened = path;
             ++opens;
         };
-        QTreeWidgetItem *target = nullptr;
-        for (QTreeWidgetItemIterator it(files); *it; ++it)
-            if ((*it)->data(0, Qt::UserRole).toString() == "new/literal[1].txt")
-                target = *it;
-        check(target, "changed files tree populated");
-        auto point = files->visualItemRect(target).center();
+        auto target = files->findPath("new/literal[1].txt");
+        check(target.isValid(), "changed files tree populated");
+        files->expand(target.parent());
+        auto point = files->visualRect(target).center();
         QTest::mouseClick(files->viewport(), Qt::LeftButton, Qt::NoModifier, point);
         check(opens == 0, "single click does not open file");
         QTest::mouseDClick(files->viewport(), Qt::LeftButton, Qt::NoModifier, point);
@@ -142,15 +151,12 @@ int main(int argc, char **argv) {
             }
         auto embedded = window.findChild<QWidget *>("gitLogPanel");
         check(embedded, "project log is visible");
-        auto changed = embedded->findChild<QTreeWidget *>("gitLogFiles");
-        auto fileItem = [&]() -> QTreeWidgetItem * {
-            for (QTreeWidgetItemIterator it(changed); *it; ++it)
-                if ((*it)->data(0, Qt::UserRole).toString() == "new/literal[1].txt")
-                    return *it;
-            return nullptr;
-        };
-        check(await([&] { return fileItem() != nullptr; }), "embedded changed files ready");
-        auto position = changed->visualItemRect(fileItem()).center();
+        auto changed = embedded->findChild<ChangedFilesView *>("gitLogFiles");
+        auto fileItem = [&] { return changed->findPath("new/literal[1].txt"); };
+        check(await([&] { return !changed->loading() && fileItem().isValid(); }),
+              "embedded changed files ready");
+        changed->expand(fileItem().parent());
+        auto position = changed->visualRect(fileItem()).center();
         QTest::mouseClick(changed->viewport(), Qt::LeftButton, Qt::NoModifier, position);
         QTest::mouseDClick(changed->viewport(), Qt::LeftButton, Qt::NoModifier, position);
         check(await([&] {

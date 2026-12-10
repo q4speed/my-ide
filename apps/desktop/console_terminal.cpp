@@ -4,6 +4,7 @@
 #include "processsupervisor.h"
 #include "systemmessages.h"
 #include "terminalshells.h"
+#include "terminalview.h"
 void Console::installTerminalTools() {
     terminalTools = new QWidget;
     terminalTools->setObjectName("terminalTools");
@@ -18,7 +19,7 @@ void Console::installTerminalTools() {
     row->addWidget(plus);
     auto select = new QToolButton;
     select->setObjectName("terminalShells");
-    select->setProperty("role","shellSelector");
+    select->setProperty("role", "shellSelector");
     select->setAutoRaise(true);
     select->setArrowType(Qt::DownArrow);
     select->setToolTip("选择 Shell 并新建会话");
@@ -59,8 +60,8 @@ void Console::terminal(const QString &root) {
         if (page->property("terminalRoot").toString() == root && process && processes::active(process)) {
             show();
             tabs->setCurrentIndex(i);
-            if (auto input = page->findChild<QLineEdit *>("terminalInput"))
-                input->setFocus();
+            if (auto view = page->findChild<TerminalView *>())
+                view->setFocus();
             return;
         }
     }
@@ -77,15 +78,30 @@ void Console::newTerminal(const QString &root, const QString &program) {
                                          root);
         return;
     }
-    auto command = terminals::invocation(shell);
     auto page = new QWidget;
     page->setProperty("terminalRoot", root);
     page->setProperty("terminalShell", shell.program);
-    launchOnPage(root, "Local · " + shell.name, command.program, command.arguments, command.environment,
-                 page);
-    tabs->setTabIcon(tabs->indexOf(page),activityIcon(Activity::Terminal));
-    tabs->setTabToolTip(tabs->indexOf(page), "Terminal · "+root + "\n" + shell.program);
+    auto layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto view = new TerminalView;
+    layout->addWidget(view);
+    connect(view, &TerminalView::error, page, [root](QString error) {
+        systemmessages::center().publish("Terminal", "终端会话", systemmessages::State::Warning, error, root);
+    });
+    connect(view, &TerminalView::ended, page,
+            [view](int code) { view->receive(QString("\r\n[会话结束 · %1]\r\n").arg(code).toUtf8()); });
+    tabs->addTab(page, "Local · " + shell.name);
+    tabs->setCurrentWidget(page);
+    show();
+    view->closeRequested = [this, page] {
+        int index = tabs->indexOf(page);
+        if (index >= 0)
+            emit tabs->tabCloseRequested(index);
+    };
+    view->start(shell.program, shell.arguments, root, QProcessEnvironment::systemEnvironment());
+    sessions[page] = view->session()->process();
+    tabs->setTabIcon(tabs->indexOf(page), activityIcon(Activity::Terminal));
+    tabs->setTabToolTip(tabs->indexOf(page), "Terminal · " + root + "\n" + shell.program);
     updateTerminalTools();
-    if (auto input = page->findChild<QLineEdit *>("terminalInput"))
-        input->setFocus();
+    view->setFocus();
 }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "changedfilesview.h"
 #include "../support/Modal.h"
 #include "gitactions.h"
 #include "pushmodel.h"
@@ -90,6 +91,19 @@ int main(int argc, char **argv) {
               "multiple push destinations cannot be silently omitted");
         git(work.path(), {"config", "--unset-all", "remote.origin.pushurl"});
         git(work.path(), {"remote", "add", "backup", other.path()});
+        // Freeze the destination even if the remote alias changes after final validation.
+        auto race = selection;
+        race.target = "race-proof";
+        auto reviewed = gitpush::prepare(race);
+        check(reviewed.error.isEmpty() && gitpush::validate(reviewed).isEmpty(), "prepare fixed destination");
+        git(work.path(), {"remote", "set-url", "origin", other.path()});
+        git(work.path(), gitpush::arguments(reviewed));
+        check(git(remote.path(), {"rev-parse", "refs/heads/race-proof"}) == feature,
+              "push uses reviewed URL after alias change");
+        check(gitprocess::execute(other.path(), {"rev-parse", "--verify", "refs/heads/race-proof"}).code != 0,
+              "unreviewed repository untouched");
+        check(!gitpush::recordSuccess(reviewed).isEmpty(), "changed configuration prevents bookkeeping");
+        git(work.path(), {"remote", "set-url", "origin", remote.path()});
         whenModal("gitPush", [&] {
             auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             auto source = d->findChild<QComboBox *>("gitPushSource"),
@@ -106,13 +120,14 @@ int main(int argc, char **argv) {
             source->setCurrentText("feature/work");
             target->setCurrentText("main");
             check(await([&] { return submit->isEnabled(); }), "selected branch preview becomes actionable");
-            auto commits = d->findChild<QTreeWidget *>("gitPushCommits"),
-                 files = d->findChild<QTreeWidget *>("gitPushFiles");
+            auto commits = d->findChild<QTreeWidget *>("gitPushCommits");
+            auto files = d->findChild<ChangedFilesView *>("gitPushFiles");
             check(commits->topLevelItemCount() == 1 && commits->topLevelItem(0)->childCount() == 1,
                   "outgoing commit list");
             auto row = commits->topLevelItem(0)->child(0);
             commits->setCurrentItem(row);
-            check(await([&] { return files->topLevelItemCount() > 0; }), "selected commit files preview");
+            check(await([&] { return !files->loading() && files->model()->rowCount() > 0; }),
+                  "selected commit files preview");
             target->setCurrentText("release/preview");
             check(!submit->isEnabled(), "changed target disables stale push immediately");
             check(await([&] { return submit->isEnabled() && commits->topLevelItem(0)->childCount() == 2; }),

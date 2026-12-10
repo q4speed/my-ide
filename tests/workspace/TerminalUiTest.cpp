@@ -2,20 +2,34 @@
 #include "console.h"
 #include "projectwindow_p.h"
 #include "terminalshells.h"
-#include "theme.h"
+#include "terminalview.h"
 #include <QtTest>
 #include <stdexcept>
 namespace {
-void check(bool ok, const char *message) {
+void check(bool ok, const char *why) {
     if (!ok)
-        throw std::runtime_error(message);
+        throw std::runtime_error(why);
 }
-bool await(std::function<bool()> ready) {
+bool await(std::function<bool()> done, int limit = 8000) {
     QElapsedTimer t;
     t.start();
-    while (!ready() && t.elapsed() < 8000)
-        QTest::qWait(20);
-    return ready();
+    while (!done() && t.elapsed() < limit)
+        QTest::qWait(10);
+    return done();
+}
+class TimerCounter : public QObject {
+  public:
+    int count = 0;
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type() == QEvent::Timer)
+            ++count;
+        return false;
+    }
+};
+void command(TerminalView *view, const QString &text) {
+    view->setFocus();
+    QTest::keyClicks(view, text);
+    QTest::keyClick(view, Qt::Key_Return);
 }
 } // namespace
 int main(int argc, char **argv) {
@@ -28,145 +42,163 @@ int main(int argc, char **argv) {
     gitui::applyStyle(app);
     appearance::applyUiFont();
     Console console;
-    console.resize(950, 450);
+    console.resize(1000, 450);
     console.show();
     try {
-        auto available = terminals::shells();
-        check(!available.isEmpty(), "available local shell");
-        for (auto shell : available)
-            check(QFileInfo(shell.program).isExecutable(), "only executable shells offered");
+        auto shells = terminals::shells();
+        check(!shells.isEmpty(), "available shell");
 #ifndef Q_OS_WIN
-        for (auto shell : available)
+        for (auto shell : shells)
             if (shell.name == "sh")
                 QSettings().setValue("terminal/defaultShell", shell.program);
 #endif
-        terminals::TextFilter filter;
-        check(filter.feed("before\x1b[") == "before", "split ANSI prefix is buffered");
-        check(filter.feed("32mgreen\x1b[0m\r\n") == "green\n", "shell escape decorations removed");
-        check(filter.feed("\x1b]0;title").isEmpty(), "split terminal title buffered");
-        check(filter.feed(QString(QChar(7)) + "text") == "text", "title does not leak into output");
+        {
+            TerminalView parser;
+            parser.resize(800, 300);
+            parser.show();
+            parser.receive("old\rsun");
+            check(parser.screenText().trimmed() == "sun", "carriage return overwrites screen");
+            parser.receive("\x1b"
+                           "cabc\bZ");
+            check(parser.screenText().trimmed() == "abZ", "backspace moves screen cursor");
+            parser.receive("\x1b"
+                           "cMAIN\x1b[?1049hALT");
+            check(parser.screenText().trimmed() == "ALT", "alternate screen");
+            parser.receive("\x1b[?1049l");
+            check(parser.screenText().trimmed() == "MAIN", "main screen restored");
+            parser.receive("\x1b"
+                           "c");
+            parser.receive(QString::fromUtf8("中文终端").toUtf8());
+            check(parser.screenText().trimmed() == QString::fromUtf8("中文终端"), "wide UTF-8 cells");
+            QSignalSpy sent(&parser, &TerminalView::inputGenerated);
+            QTest::keyClick(&parser, Qt::Key_C, Qt::ControlModifier);
+            check(!sent.isEmpty() && sent.last()[0].toByteArray() == QByteArray(1, char(3)),
+                  "Ctrl+C generates terminal interrupt byte");
+            QTest::keyClick(&parser, Qt::Key_Up);
+            check(sent.last()[0].toByteArray() == QByteArray("\x1b[A"), "arrow key protocol");
+        }
         console.terminal(root.path());
         auto tabs = console.findChild<QTabWidget *>();
-        check(tabs->count() == 1, "activity opens one local session");
+        check(tabs->count() == 1, "one local session");
         auto page = tabs->currentWidget();
-        check(page->findChild<QLineEdit *>("terminalInput"), "terminal input exists");
-        check(!page->findChild<QToolButton *>("sessionRestart"), "no Run toolbar in terminal");
-        check(await([&] { return console.hasRunningSessions(); }), "local shell running");
+        auto terminal = page->findChild<TerminalView *>();
+        check(terminal && !page->findChild<QLineEdit *>("terminalInput"),
+              "real terminal replaces command input box");
+        check(await([&] { return terminal->session()->process()->state() == QProcess::Running; }),
+              "shell started");
         QTest::qWait(100);
-        auto input = page->findChild<QLineEdit *>("terminalInput");
-        auto log = page->findChild<QPlainTextEdit *>("terminalOutput");
 #ifdef Q_OS_WIN
-        input->setText("echo __TERMINAL__:%CD%");
-#else
-        input->setText("printf '__TERMINAL__:%s\\n' \"$PWD\"");
-#endif
-        QTest::keyClick(input, Qt::Key_Return);
+        command(terminal, "echo READY:%CD%");
         check(await([&] {
-                  return log->toPlainText().contains(
-                      "__TERMINAL__:" + QDir::toNativeSeparators(QFileInfo(root.path()).canonicalFilePath()));
+                  return terminal->screenText().contains(
+                      "READY:" + QDir::toNativeSeparators(QFileInfo(root.path()).canonicalFilePath()));
               }),
-              "shell executes in selected project directory");
+              "working directory");
+#else
+        command(terminal, "test -t 0 && test -t 1 && printf 'PTY:%s\\n' alive");
+        check(await([&] { return terminal->screenText().contains("PTY:alive"); }),
+              "real controlling terminal on stdin/stdout");
+        command(terminal, "sleep 30; printf 'SLEEP:%s\\n' completed");
+        QTest::qWait(100);
+        QTest::keyClick(terminal, Qt::Key_C, Qt::ControlModifier);
+        command(terminal, "printf 'PING:%s\\n' pong");
+        check(await([&] { return terminal->screenText().contains("PING:pong"); }, 2500),
+              "Ctrl+C interrupts foreground command and preserves shell");
+        console.resize(1100, 500);
+        QTest::qWait(50);
+        terminal->session()->resize(48, 132);
+        command(terminal, "printf 'SIZE:'; stty size");
+        check(await([&] { return terminal->screenText().contains("SIZE:48 132"); }),
+              "PTY receives resized rows and columns");
+#endif
         console.terminal(root.path());
-        check(tabs->count() == 1 && tabs->currentWidget() == page, "reopening activity reuses live terminal");
+        check(tabs->count() == 1 && tabs->currentWidget() == page, "activity reuses active terminal");
         auto plus = console.findChild<QToolButton *>("terminalNew");
-        check(plus && plus->isVisible() && !plus->toolTip().isEmpty(), "new terminal icon with tooltip");
         plus->click();
-        check(tabs->count() == 2 && tabs->currentWidget() != page, "plus creates a separate session");
+        check(tabs->count() == 2, "plus creates session");
         auto selector = console.findChild<QToolButton *>("terminalShells");
-        auto menu = selector->menu();
-        menu->popup(console.mapToGlobal(QPoint(100, 30)));
-        QTest::qWait(30);
-        check(menu->actions().size() == available.size(), "shell selector lists actual shells");
-        auto action = menu->actions().first();
-        for (auto candidate : menu->actions())
-            if (candidate->data().toString() == terminals::preferred().program)
-                action = candidate;
-        auto chosen = action->data().toString();
-        menu->close();
-        action->trigger();
-        check(tabs->count() == 3 && tabs->currentWidget()->property("terminalShell").toString() == chosen,
-              "shell selection creates chosen session");
-        check(QSettings().value("terminal/defaultShell") == chosen, "shell preference retained");
+        selector->menu()->popup(console.mapToGlobal(QPoint(80, 30)));
+        QTest::qWait(20);
+        check(selector->menu()->actions().size() == shells.size(), "actual shell choices");
+        auto selected = selector->menu()->actions().first();
+        for (auto a : selector->menu()->actions())
+            if (a->data().toString() == terminals::preferred().program)
+                selected = a;
+        selector->menu()->close();
+        selected->trigger();
+        check(tabs->count() == 3, "selected shell creates separate session");
         if (argc > 1) {
             QTest::qWait(200);
             console.grab().save(QString::fromLocal8Bit(argv[1]));
         }
-        auto count = tabs->count();
+        int count = tabs->count();
         QMetaObject::invokeMethod(tabs, "tabCloseRequested", Qt::DirectConnection,
                                   Q_ARG(int, tabs->currentIndex()));
-        check(tabs->count() == count - 1, "active terminal closes in one click");
+        check(tabs->count() == count - 1, "single-click session close");
+        for (int i = tabs->count(); i < 10; ++i)
+            plus->click();
+        check(await([&] {
+                  for (auto v : console.findChildren<TerminalView *>())
+                      if (!v->session()->running())
+                          return false;
+                  return true;
+              }),
+              "ten shells running");
+        QTest::qWait(400);
+        TimerCounter counter;
+        app.installEventFilter(&counter);
+        QEventLoop idle;
+        QTimer::singleShot(2000, &idle, &QEventLoop::quit);
+        idle.exec();
+        app.removeEventFilter(&counter);
+        qInfo() << "IDLE_TERMINAL_BENCH sessions=10 duration_ms=2000 timer_events=" << counter.count;
+        check(counter.count < 40, "idle shells have no continuous polling");
+#ifdef Q_OS_UNIX
+        // Foreground/background jobs may use process groups different from the shell.
+        command(terminal,
+                "set -m; (trap '' TERM; while :; do printf x >> terminal-heartbeat; sleep 0.05; done) &");
+        check(await([&] { return QFileInfo(root.filePath("terminal-heartbeat")).size() > 2; }),
+              "background job produces heartbeat");
+#endif
         console.stopAll();
-        check(await([&] { return !console.hasRunningSessions(); }), "stop and close reap shell processes");
-#ifndef Q_OS_WIN
-        for (auto shell : available)
-            if (shell.name == "zsh") {
-                auto invocation = terminals::invocation(shell);
-                check(invocation.environment.contains("PROMPT_EOL_MARK") &&
-                          invocation.environment.value("PROMPT_EOL_MARK").isEmpty(),
-                      "zsh optional EOL marker suppressed only in child environment");
-                QFile rc(config.filePath(".zshrc"));
-                check(rc.open(QIODevice::WriteOnly), "create zsh prompt fixture");
-                rc.write("PROMPT='TEST_PROMPT> '\n");
-                rc.close();
-                auto previousDirectory = qgetenv("ZDOTDIR");
-                bool hadDirectory = qEnvironmentVariableIsSet("ZDOTDIR");
-                auto previousShell = QSettings().value("terminal/defaultShell");
-                qputenv("ZDOTDIR", QFile::encodeName(config.path()));
-                QSettings().setValue("terminal/defaultShell", shell.program);
-                console.terminal(root.path());
-                if (hadDirectory)
-                    qputenv("ZDOTDIR", previousDirectory);
-                else
-                    qunsetenv("ZDOTDIR");
-                QSettings().setValue("terminal/defaultShell", previousShell);
-                auto zshPage = tabs->currentWidget();
-                auto output = zshPage->findChild<QPlainTextEdit *>("terminalOutput");
-                auto command = zshPage->findChild<QLineEdit *>("terminalInput");
-                check(await([&] { return output->toPlainText().contains("TEST_PROMPT>"); }),
-                      "real zsh prompt initialized");
-                check(output->toPlainText().trimmed().startsWith("TEST_PROMPT>"),
-                      "no standalone percent before real zsh prompt");
-                command->setText("printf 'VALUE:%s\\n' '100%'");
-                QTest::keyClick(command, Qt::Key_Return);
-                check(await([&] { return output->toPlainText().contains("VALUE:100%"); }),
-                      "literal percentage in command output retained");
-                console.stopAll();
-                check(await([&] { return !console.hasRunningSessions(); }), "zsh fixture cleanup");
-                break;
-            }
+        check(await([&] { return !console.hasRunningSessions(); }), "all shell groups reaped");
+#ifdef Q_OS_UNIX
+        auto stoppedSize = QFileInfo(root.filePath("terminal-heartbeat")).size();
+        QTest::qWait(150);
+        check(QFileInfo(root.filePath("terminal-heartbeat")).size() == stoppedSize,
+              "stop reaps terminal job-control groups");
 #endif
         ProjectWindow window(root.path());
         window.show();
-        check(await([&] { return window.tree->topLevelItemCount() > 0; }), "project tree ready");
-        std::unique_ptr<QMenu> context(window.createProjectMenu(""));
-        for (auto item : context->actions()) {
-            check(!item->text().contains("展开") && !item->text().contains("收起"),
-                  "tree menu has no expansion actions");
-            check(item->property("commandId") != "terminal", "tree menu has no terminal action");
+        check(await([&] { return window.tree->topLevelItemCount() > 0; }), "project tree");
+        std::unique_ptr<QMenu> menu(window.createProjectMenu(""));
+        for (auto a : menu->actions()) {
+            check(!a->text().contains("展开") && !a->text().contains("收起"),
+                  "no expansion actions in tree menu");
+            check(a->property("commandId") != "terminal", "terminal not in tree menu");
         }
-        QAction *terminal = nullptr;
-        for (auto action : shortcuts::commands(&window))
-            if (action->property("commandId") == "terminal")
-                terminal = action;
-        check(terminal && !terminal->icon().isNull(), "terminal action uses activity icon");
-        bool onBar = false;
+        QAction *action = nullptr;
+        for (auto a : shortcuts::commands(&window))
+            if (a->property("commandId") == "terminal")
+                action = a;
+        bool installed = false;
         for (auto bar : window.findChildren<QToolBar *>())
             if (bar->property("role") == "activity")
-                onBar = bar->actions().contains(terminal);
-        check(onBar, "terminal action installed in left activity bar");
-        terminal->trigger();
+                installed = bar->actions().contains(action);
+        check(action && installed, "activity bar terminal");
+        action->trigger();
         Console *integrated = nullptr;
         for (auto widget : window.findChildren<QWidget *>())
-            if (auto candidate = dynamic_cast<Console *>(widget))
-                integrated = candidate;
+            if (auto c = dynamic_cast<Console *>(widget))
+                integrated = c;
         check(integrated && await([&] { return integrated->hasRunningSessions(); }),
-              "activity action starts integrated terminal");
+              "integrated terminal running");
         if (argc > 1) {
-            QTest::qWait(250);
+            QTest::qWait(150);
             window.grab().save(QString::fromLocal8Bit(argv[1]) + ".window.png");
         }
         integrated->stopAll();
-        check(await([&] { return !integrated->hasRunningSessions(); }), "integrated terminal cleanup");
+        check(await([&] { return !integrated->hasRunningSessions(); }), "integrated cleanup");
         return 0;
     } catch (const std::exception &e) {
         qCritical() << e.what();

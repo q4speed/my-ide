@@ -7,6 +7,8 @@ root = Path(__file__).resolve().parents[1]
 cmake = (root / "CMakeLists.txt").read_text()
 allowed = {
     "ide_review": set(),
+    "ide_file_tree": {"Qt6::Core"},
+    "ide_terminal": {"ide_process", "Qt6::Core", "util"},
     "ide_launch": {"ide_process", "Qt6::Core"},
     "ide_process": {"Qt6::Core"},
     "ide_git_core": {"ide_process", "Qt6::Core"},

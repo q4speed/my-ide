@@ -23,8 +23,15 @@ template <class Input, class Output> class LatestTask final : public QObject {
             auto result = watcher->result();
             watcher->deleteLater();
             running = false;
-            if (!token->load() && completed)
-                completed(std::move(result));
+            // Completion may synchronously destroy the owner (and this task).
+            // Keep the callable alive independently and never touch members afterward
+            // unless the QObject guard still resolves.
+            QPointer<LatestTask> self(this);
+            auto callback = completed;
+            if (!token->load() && callback)
+                callback(std::move(result));
+            if (!self)
+                return;
             if (pending)
                 launch();
         });

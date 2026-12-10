@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "layoutstate.h"
 #include "pushdialog.h"
+#include "changedfilesview.h"
 #include "gitactions.h"
 #include "gitquery.h"
 #include "latesttask.h"
@@ -17,7 +18,8 @@ class PushDialog final : public QDialog {
     gitui::Branches branches;
     QComboBox *source, *remote, *target;
     QCheckBox *upstream;
-    QTreeWidget *commits, *files;
+    QTreeWidget *commits;
+    ChangedFilesView *files;
     QLabel *status;
     QProgressBar *busy;
     QPushButton *submit;
@@ -27,34 +29,12 @@ class PushDialog final : public QDialog {
     std::optional<gitpush::Plan> plan;
     bool updating = true;
     void showFiles(const QList<gitlog::File> &entries) {
-        files->clear();
         files->setHeaderLabel(QString("Changed files · %1").arg(entries.size()));
-        auto project = new ProjectTreeItem(files, {QFileInfo(root).fileName()});
-        project->setIcon(0, projectIcon(project->text(0), true));
-        QHash<QString, QTreeWidgetItem *> directories;
-        directories[{}] = project;
-        for (const auto &file : entries) {
-            auto parts = file.path.split('/');
-            QString prefix;
-            auto parent = static_cast<QTreeWidgetItem *>(project);
-            for (int i = 0; i < parts.size() - 1; ++i) {
-                prefix += (prefix.isEmpty() ? QString{} : "/") + parts[i];
-                if (!directories.contains(prefix)) {
-                    auto dir = new ProjectTreeItem(parent, {parts[i]});
-                    dir->setIcon(0, projectIcon(parts[i], true));
-                    directories[prefix] = dir;
-                }
-                parent = directories[prefix];
-            }
-            auto item = new ProjectTreeItem(parent, {parts.last()});
-            item->setData(0, Qt::UserRole, file.path);
-            item->setToolTip(0, file.path);
-            item->setIcon(0, projectIcon(file.path, false));
-            item->setForeground(0, theme::gitFileColor(file.status));
-        }
-        files->sortItems(0, Qt::AscendingOrder);
-        files->expandAll();
+        QList<filetree::Entry> paths;paths.reserve(entries.size());
+        for(const auto &entry:entries)paths<<filetree::Entry{entry.path,entry.status,{}};
+        files->setEntries(QFileInfo(root).fileName(),std::move(paths));
     }
+
     gitpush::Selection selection() const {
         return {root, source->currentText(), remote->currentText(), target->currentText().trimmed(),
                 upstream->isChecked()};
@@ -170,7 +150,7 @@ class PushDialog final : public QDialog {
         commits->setObjectName("gitPushCommits");
         commits->setHeaderLabel("Commits");
         commits->setUniformRowHeights(true);
-        files = new QTreeWidget;
+        files = new ChangedFilesView;
         files->setObjectName("gitPushFiles");
         files->setHeaderLabel("Changed files");
         files->setUniformRowHeights(true);
@@ -294,16 +274,7 @@ bool gitui::pushWithPreview(QWidget *parent, const QString &root) {
     }
     if (runOperation(parent, root, "push " + plan.selection.branch, gitpush::arguments(plan)).code)
         return false;
-    if (plan.selection.upstream) {
-        auto result =
-            query(root, {"branch", "--set-upstream-to=" + plan.selection.remote + "/" + plan.selection.target,
-                         "--", plan.selection.branch});
-        if (result.code) {
-            systemmessages::center().publish("Git", "push · Set upstream 失败",
-                                             systemmessages::State::Warning, QString::fromUtf8(result.err),
-                                             root);
-            QMessageBox::warning(parent, "push · Set upstream", QString::fromUtf8(result.err));
-        }
-    }
+    auto warning=background::wait(parent,"正在更新 Push 跟踪信息…",[plan](auto token){return gitpush::recordSuccess(plan,token);},false);
+    if(!warning.isEmpty())systemmessages::center().publish("Git","push · 跟踪信息未更新",systemmessages::State::Warning,warning,root);
     return true;
 }

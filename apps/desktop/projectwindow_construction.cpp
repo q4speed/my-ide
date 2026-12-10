@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "layoutstate.h"
+#include "terminalview.h"
 #include "projectwindow_p.h"
 ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     : QMainWindow(parent, parent ? Qt::Widget : Qt::Window) {
@@ -219,8 +220,8 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
             static_cast<Editor *>(tabs->widget(i))->applyFont();
         for (auto view : console->findChildren<QPlainTextEdit *>())
             view->setFont(appearance::codeFont());
-        for (auto input : console->findChildren<QLineEdit *>("terminalInput"))
-            input->setFont(appearance::codeFont());
+        for (auto view : console->findChildren<TerminalView *>())
+            view->applyFont();
         tree->setIconSize(QSize(appearance::points() + 5, appearance::points() + 5));
         message(QString("字号：%1 pt").arg(appearance::points()));
     };

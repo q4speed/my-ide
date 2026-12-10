@@ -8,6 +8,36 @@ QString failure(const gitprocess::Result &r) {
 bool oid(const QString &s) {
     return QRegularExpression("^(?:[0-9a-f]{40}|[0-9a-f]{64})$").match(s).hasMatch();
 }
+QString trackingRef(const QStringList &specs, const QString &target) {
+    const auto source = "refs/heads/" + target;
+    auto match = [](QString pattern, const QString &value, QString *capture = nullptr) {
+        auto expression =
+            QRegularExpression("^" + QRegularExpression::escape(pattern).replace("\\*", "(.*)") + "$");
+        auto found = expression.match(value);
+        if (capture && found.hasMatch())
+            *capture = found.captured(1);
+        return found.hasMatch();
+    };
+    for (auto spec : specs)
+        if (spec.startsWith('^') && match(spec.mid(1), source))
+            return {};
+    QSet<QString> destinations;
+    for (auto spec : specs) {
+        if (spec.startsWith('+'))
+            spec.remove(0, 1);
+        auto parts = spec.split(':');
+        if (parts.size() != 2 || parts[0].count('*') > 1 || parts[1].count('*') != parts[0].count('*'))
+            continue;
+        QString capture;
+        if (!match(parts[0], source, &capture))
+            continue;
+        auto destination = parts[1];
+        destination.replace("*", capture);
+        if (destination.startsWith("refs/remotes/"))
+            destinations.insert(destination);
+    }
+    return destinations.size() == 1 ? *destinations.begin() : QString{};
+}
 QString remoteHead(const Selection &s, const QString &url, QString &error, processes::Cancellation cancel) {
     auto result = gitprocess::execute(s.root, {"ls-remote", "--heads", "--", url, "refs/heads/" + s.target},
                                       {}, {}, cancel);
@@ -62,6 +92,15 @@ Plan prepare(const Selection &s, processes::Cancellation cancel) {
         return p;
     }
     p.pushUrl = destinations.first();
+    auto fetch = run({"config", "--get-all", "remote." + s.remote + ".fetch"});
+    if (fetch.code != 0 && fetch.code != 1) {
+        p.error = failure(fetch);
+        return p;
+    }
+    p.fetchSpecs = fetch.text().split('\n', Qt::SkipEmptyParts);
+    p.trackingRef = trackingRef(p.fetchSpecs, s.target);
+    if (!p.trackingRef.isEmpty())
+        p.trackingOid = run({"rev-parse", "--verify", p.trackingRef}).text();
     p.targetOid = remoteHead(s, p.pushUrl, p.error, cancel);
     if (!p.error.isEmpty())
         return p;
@@ -133,7 +172,33 @@ QString validate(const Plan &p, processes::Cancellation cancel) {
     return {};
 }
 QStringList arguments(const Plan &p) {
-    return {"push", "--no-follow-tags", "--", p.selection.remote,
-            p.sourceOid + ":refs/heads/" + p.selection.target};
+    return {"push", "--no-follow-tags", "--", p.pushUrl, p.sourceOid + ":refs/heads/" + p.selection.target};
+}
+QString recordSuccess(const Plan &p, processes::Cancellation cancel) {
+    auto run = [&](QStringList args) { return gitprocess::execute(p.selection.root, args, {}, {}, cancel); };
+    auto urls = run({"remote", "get-url", "--push", "--all", p.selection.remote});
+    auto fetch = run({"config", "--get-all", "remote." + p.selection.remote + ".fetch"});
+    if (urls.code || urls.text() != p.pushUrl || fetch.text().split('\n', Qt::SkipEmptyParts) != p.fetchSpecs)
+        return "Push 已完成；remote 配置已变化，未更新本地跟踪关系。";
+    if (p.trackingRef.isEmpty())
+        return p.selection.upstream
+                   ? QString("Push 已完成；remote 没有唯一可用的跟踪 refspec，未设置 upstream。")
+                   : QString{};
+    auto current = run({"rev-parse", "--verify", p.trackingRef});
+    if (current.text() != p.sourceOid) {
+        auto expected = p.trackingOid.isEmpty() ? QString(p.sourceOid.size(), '0') : p.trackingOid;
+        auto update = run({"update-ref", p.trackingRef, p.sourceOid, expected});
+        if (update.code)
+            return "Push 已完成；跟踪引用已被其他操作更新，未覆盖。\n" + failure(update);
+    }
+    if (p.selection.upstream) {
+        auto branch = run({"rev-parse", "--verify", "refs/heads/" + p.selection.branch});
+        if (branch.code || branch.text() != p.sourceOid)
+            return "Push 已完成；本地分支已变化，未修改 upstream。";
+        auto update = run({"branch", "--set-upstream-to=" + p.trackingRef, "--", p.selection.branch});
+        if (update.code)
+            return "Push 已完成；upstream 未设置。\n" + failure(update);
+    }
+    return {};
 }
 } // namespace gitpush

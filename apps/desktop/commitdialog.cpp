@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#include "changedfilesview.h"
 #include "layoutstate.h"
 #include "gitui.h"
 #include "backgroundwait.h"
@@ -47,7 +48,7 @@ QString messageComposer(QWidget* parent,const QString& root,const QStringList& p
 class CommitDialog final:public QDialog {
     QString root;QWidget* owner;
     commitmodel::State state;
-    QTreeWidget* files;QComboBox* source;QPlainTextEdit* message;
+    ChangedFilesView* files;QComboBox* source;QPlainTextEdit* message;
     QLineEdit* author;QCheckBox *amend,*signoff;
     QLabel *branch,*status,*diffTitle,*previewNotice;Editor* comparison;
     QToolButton *submit,*refreshButton;QWidget *inputs,*optionsPane;
@@ -59,40 +60,17 @@ class CommitDialog final:public QDialog {
     QMap<int,QSet<QString>> selections;
     QSet<int> initialized;
     commitmodel::PlanPtr plan;
-    QStringList selectedPaths()const{
-        QStringList result;for(QTreeWidgetItemIterator it(files);*it;++it)if((*it)->data(0,Qt::UserRole).isValid()&&(*it)->checkState(0)==Qt::Checked)result<<(*it)->data(0,Qt::UserRole).toString();
-        result.sort();return result;
-    }
+    QStringList selectedPaths()const {auto result=selections.value(int(mode())).values();result.sort();return result;}
     commitmodel::Source mode()const{return commitmodel::Source(source->currentData().toInt());}
-    void enabled(){source->setEnabled(!committing&&!refreshing);optionsPane->setEnabled(!committing&&!refreshing);submit->setEnabled(!committing&&!refreshing&&!preparing&&plan&&planRevision==revision&&plan->error.isEmpty()&&!message->toPlainText().trimmed().isEmpty()&&(plan->hasChanges||amend->isChecked()||!plan->operation.isEmpty()));}
+    void enabled(){source->setEnabled(!committing&&!refreshing);optionsPane->setEnabled(!committing&&!refreshing);submit->setEnabled(!files->loading()&&!committing&&!refreshing&&!preparing&&plan&&planRevision==revision&&plan->error.isEmpty()&&!message->toPlainText().trimmed().isEmpty()&&(plan->hasChanges||amend->isChecked()||!plan->operation.isEmpty()));}
     void schedule(){if(updating||committing)return;++revision;++previewRevision;plan.reset();comparison->hide();previewNotice->setText("正在准备 diff…");previewNotice->show();enabled();debounce.start();}
     void populate(){
-        updating=true;QString current;
-        if(files->currentItem())current=files->currentItem()->data(0,Qt::UserRole).toString();
-        files->clear();auto index=int(mode());shownSource=index;QSet<QString> eligible;
-        for(const auto& file:state.files)if(mode()!=commitmodel::Source::Index||file.staged())eligible.insert(file.path);
+        updating=true;auto current=files->currentPath();auto index=int(mode());shownSource=index;QSet<QString> eligible;
+        for(const auto &file:state.files)if(mode()!=commitmodel::Source::Index||file.staged())eligible.insert(file.path);
         if(!initialized.contains(index)){selections[index]=eligible;initialized.insert(index);}else selections[index].intersect(eligible);
-        auto project=new ProjectTreeItem(files,{QFileInfo(root).fileName()});project->setFlags(project->flags()|Qt::ItemIsUserCheckable|Qt::ItemIsAutoTristate);
-        project->setCheckState(0,Qt::Unchecked);project->setIcon(0,projectIcon(project->text(0),true));
-        QHash<QString,QTreeWidgetItem*> directories;directories.insert({},project);
-        QTreeWidgetItem* first=nullptr;
-        for(const auto& file:state.files){
-            if(!eligible.contains(file.path))continue;
-            auto parts=file.path.split('/');QString prefix;QTreeWidgetItem* parent=project;
-            for(int i=0;i<parts.size()-1;++i){prefix+=(prefix.isEmpty()?QString{}:"/")+parts[i];if(!directories.contains(prefix)){
-                auto dir=new ProjectTreeItem(parent,{parts[i]});dir->setFlags(dir->flags()|Qt::ItemIsUserCheckable|Qt::ItemIsAutoTristate);dir->setCheckState(0,Qt::Unchecked);dir->setIcon(0,projectIcon(parts[i],true));directories[prefix]=dir;
-            }parent=directories[prefix];}
-            auto item=new ProjectTreeItem(parent,{parts.last(),QString(QChar(file.index))+QChar(file.work)});
-            item->setData(0,Qt::UserRole,file.path);item->setToolTip(0,file.path);item->setFlags(item->flags()|Qt::ItemIsUserCheckable);
-            item->setIcon(0,projectIcon(file.path,false));item->setCheckState(0,selections[index].contains(file.path)?Qt::Checked:Qt::Unchecked);
-            char kind=(mode()==commitmodel::Source::Index?file.index:file.work);if(kind==' ')kind=file.index;
-            item->setForeground(0,theme::gitFileColor(kind=='?'?'?':kind=='A'?'A':kind=='D'?'D':'M'));
-            if(!first||file.path==current)first=item;
-        }
-        files->sortItems(0,Qt::AscendingOrder);files->expandAll();
-        if(current.isEmpty())for(QTreeWidgetItemIterator it(files);*it;++it)if((*it)->data(0,Qt::UserRole).isValid()){first=*it;break;}
-        if(first)files->setCurrentItem(first);
-        if(current.isEmpty())files->scrollToTop();
+        QList<filetree::Entry> entries;entries.reserve(eligible.size());
+        for(const auto &file:state.files){if(!eligible.contains(file.path))continue;char kind=mode()==commitmodel::Source::Index?file.index:file.work;if(kind==' ')kind=file.index;entries<<filetree::Entry{file.path,kind,QString(QChar(file.index))+QChar(file.work)};}
+        files->setEntries(QFileInfo(root).fileName(),std::move(entries),true,selections[index],current);
         updating=false;schedule();
     }
     void prepare(){
@@ -109,7 +87,7 @@ class CommitDialog final:public QDialog {
     }
     void preview(){
         ++previewRevision;if(!plan||!plan->error.isEmpty())return;
-        auto item=files->currentItem();auto path=item?item->data(0,Qt::UserRole).toString():QString{};
+        auto path=files->currentPath();
         if(path.isEmpty()){comparison->hide();previewNotice->setText("请选择文件查看 diff。");previewNotice->show();return;}
         if(previewing){previewAgain=true;return;}
         previewing=true;previewAgain=false;auto request=previewRevision;auto snapshot=plan;auto selected=plan->paths.contains(path);auto selectedMode=mode();
@@ -188,7 +166,7 @@ public:
         auto vertical=new QSplitter(Qt::Vertical);outer->addWidget(vertical,1);
         auto top=new QWidget;auto topLayout=new QHBoxLayout(top);topLayout->setContentsMargins(0,0,0,0);topLayout->setSpacing(18);
         inputs=new QWidget;auto left=new QVBoxLayout(inputs);left->setContentsMargins(0,0,0,0);left->setSpacing(8);
-        files=new QTreeWidget;files->setObjectName("commitFiles");files->setHeaderLabels({"Changes","Status"});files->setUniformRowHeights(true);files->setIndentation(18);files->setColumnWidth(1,65);files->header()->setSectionResizeMode(0,QHeaderView::Stretch);files->header()->setSectionResizeMode(1,QHeaderView::ResizeToContents);left->addWidget(files,2);
+        files=new ChangedFilesView(2);files->setObjectName("commitFiles");files->setHeaderLabel("Changes");left->addWidget(files,2);
         auto title=new QHBoxLayout;title->addWidget(new QLabel("Commit Message"));title->addStretch();auto compose=new QToolButton;
         compose->setObjectName("commitCompose");compose->setAutoRaise(true);compose->setIcon(activityIcon(Activity::CommitMessage));compose->setToolTip("Commit Message · 按 type、scope 等生成说明");compose->setAccessibleName("Commit Message Builder");title->addWidget(compose);left->addLayout(title);
         message=new QPlainTextEdit;message->setObjectName("commitMessage");message->setPlaceholderText("输入 Commit Message，或点击右上角按钮生成。");left->addWidget(message,1);topLayout->addWidget(inputs,3);
@@ -207,13 +185,9 @@ public:
         auto menu=new QMenu(submit);auto push=menu->addAction("commit and push…");submit->setMenu(menu);footer->addWidget(submit);outer->addLayout(footer);
         connect(submit,&QToolButton::clicked,this,[this]{commit(false);});connect(push,&QAction::triggered,this,[this]{commit(true);});
         debounce.setSingleShot(true);debounce.setInterval(120);connect(&debounce,&QTimer::timeout,this,[this]{prepare();});
-        connect(files,&QTreeWidget::itemChanged,this,[this](QTreeWidgetItem* item,int column){
-            if(updating||column!=0||!item->data(0,Qt::UserRole).isValid())return;
-            auto path=item->data(0,Qt::UserRole).toString();
-            if(item->checkState(0)==Qt::Checked)selections[shownSource].insert(path);else selections[shownSource].remove(path);
-            schedule();
-        });
-        connect(files,&QTreeWidget::currentItemChanged,this,[this]{if(!updating)preview();});
+        connect(files,&ChangedFilesView::checksChanged,this,[this](QSet<QString> paths){if(updating)return;selections[shownSource]=std::move(paths);schedule();});
+        connect(files->selectionModel(),&QItemSelectionModel::currentChanged,this,[this]{if(!updating)preview();});
+        connect(files,&ChangedFilesView::ready,this,[this]{enabled();if(!updating)preview();});
         connect(source,&QComboBox::currentIndexChanged,this,[this]{populate();});connect(refreshButton,&QToolButton::clicked,this,[this]{refresh();});
         connect(message,&QPlainTextEdit::textChanged,this,[this]{enabled();});
         connect(amend,&QCheckBox::toggled,this,[this](bool checked){author->setPlaceholderText(checked?state.lastAuthor:state.author);if(checked&&message->toPlainText().trimmed().isEmpty())message->setPlainText(state.lastMessage);enabled();});

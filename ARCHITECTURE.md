@@ -9,22 +9,26 @@
 | 目录 / CMake 目标 | 职责与依赖 |
 |---|---|
 | `src/launch` / `ide_launch` | 配置值、内置/外部启动类型、脚本位置识别及本地/项目存储。依赖 execution 与 Qt Core。 |
+| `src/terminal` / `ide_terminal` | 原生 PTY/ConPTY 会话、输入背压和尺寸通知，依赖 execution 与 Qt Core（Linux 另链接系统 util）。 |
 | `src/execution` / `ide_process` | 有界进程 I/O、取消、超时、进程组监督。仅 Qt Core；POSIX 进程组和 Windows Job Object 隐藏在实现内。 |
 | `src/git` / `ide_git_core` | Git 执行、提交快照与引用事务保护。依赖 execution，不依赖控件。 |
 | `src/documents` / `ide_documents` | UTF-8 编解码、原始字节、BOM/换行保留、有预期版本的原子保存。仅 Qt Core。 |
 | `src/history` / `ide_history` | SQLite 连接、版本迁移、事件保留、快照事务。SQLite C API 仅在此实现中使用。 |
 | `src/workspace` / `ide_workspace` | 串行目录扫描、磁盘版本、Git 状态、内存缓存和文件层级。依赖 history 和 Git Core。 |
+| `src/review/filehierarchy.*` / `ide_file_tree` | 可取消的变更路径层级构建、排序和勾选聚合；仅 Qt Core。 |
 | `src/review` / `ide_review`, `ide_comparison` | 目录状态算法、可取消行差异计算。差异不依赖 Workspace 或 SQLite。 |
 | `src/languages` / `ide_languages` | 文件识别、语言注册、关键字组、自定义语法编译及逐行解析。仅 Qt Core。 |
 | `src/extensions` / `ide_extensions` | 插件清单事务加载、稳定命令 ID、受限请求/响应。依赖 execution。 |
 | `src/application` / `ide_tasks` | 单执行任务与替换待办、受限扩展任务、取消域。依赖 Qt Concurrent 和 execution。 |
 | `apps/desktop/layoutstate.*` / `ide_layout` | 可复用分隔条、列宽、Dock 尺寸保存恢复，含默认布局与可见性保护；只依赖 Qt Widgets。 |
 | `apps/desktop` / `ide_editor` | Scintilla 适配、差异标记/旧文、Markdown 预览、内容滚动映射。依赖 comparison、languages、tasks，不依赖 SQLite。 |
+| `ide_file_tree_ui` | ChangedFilesView 按需生成 QModelIndex，Git Log、Push、Commit 共用；后台构建，保留路径选择与展开状态。 |
+| `ide_terminal_ui` | 原生网格绘制、键盘/IME、滚动历史与链接；通过 MIT 许可的 libvterm 维护 VT 状态，依赖 ide_terminal。 |
 | `ide_git_ui`, `ide_projects`, `ide_messages` | Git 界面、项目宿主与最近项目、系统消息。 |
 | `ide_project_ui` | 项目级装配与交互编排、文件树、搜索、Console、DebugSession。 |
 | `apps/desktop/main.cpp` | 只负责应用初始化和 ProjectHost 装配。开发场景驱动位于 `tests/workspace/DesktopDriver.cpp`，不编入正式程序。 |
 
-项目界面实现按 construction、documents、workspace、extensions 四个文件组织；`projectwindow_p.h` 是内部控制器声明，不是插件接口。它持有界面状态并调用服务，不能新增 SQLite 操作、进程轮询或语法解析实现。增加功能优先放入对应模块，而不是继续扩大构造函数。终端入口/标签操作在 `console_terminal.cpp`，Shell 检测、命令构造和有界流装饰过滤在 `terminalshells.*`；复用 Supervisor 的进程所有权与有界输出。流装饰过滤不是 VT 屏幕模拟器，全屏 TUI/原始键盘协议应由独立终端后端提供，不能继续堆入日志视图。跨模块公开头使用值、结果和小接口；只在确有替代实现时引入抽象类。
+项目界面实现按 construction、documents、workspace、extensions 四个文件组织；`projectwindow_p.h` 是内部控制器声明，不是插件接口。它持有界面状态并调用服务，不能新增 SQLite 操作、进程轮询或语法解析实现。增加功能优先放入对应模块，而不是继续扩大构造函数。终端入口/标签操作在 `console_terminal.cpp`，`terminalshells.*` 只负责 Shell 检测与选择。`src/terminal` 负责 PTY/ConPTY，`TerminalView` 负责原始键盘与 VT 屏幕；Run/Debug 继续使用日志视图。libvterm 0.3.3 源码固定在 `third_party/libvterm`，MIT 许可证随安装包分发，不依赖安装时下载。会话复用 Supervisor 管理进程组；终端退出会清理同一会话内的前后台作业组。输出驱动刷新，空闲不轮询，停止宽限期与父进程已退出但子组仍活动时才开启监督定时器。Windows ConPTY 分离读写线程，以有界队列向 GUI 交付输出。跨模块公开头使用值、结果和小接口；只在确有替代实现时引入抽象类。
 
 `tools/check-architecture.py` 检查核心目标依赖、禁止核心引用 Widgets / Scintilla，禁止 SQLite API 逃逸及测试开关进入生产入口。修改依赖需要同时更新检查规则并说明理由。
 
@@ -39,6 +43,7 @@
 - ProjectHost 只拥有项目页生命周期、标签、菜单与焦点。每个 ProjectWindow 拥有独立 Workspace、文档、文件树、进程会话和任务取消域。后台页继续运行，降低轮询频率；重启时只创建活动项目。
 - Workspace 的 `scan` 必须串行调用，扫描中保持上次已完成索引；取消不发布半成品。监控合并后扫描，额外紧急刷新最多保留一次。工作线程只捕获数据和共享服务，不能访问 QWidget。
 - 文档原始磁盘字节、编码和比较来源属于项目文档状态；可编辑文本及撤销栈属于 Scintilla。外部重载带请求代数和 Workspace 身份，旧请求不能覆盖新会话；完成时再次检查脏状态。无法解码的文件保持只读，恢复为有效 UTF-8 后才恢复编辑。
+- LatestTask 调用完成回调前复制 callable，并在回调后通过 QPointer 检查生命周期；回调可以销毁 owner、提交替换任务或取消。
 - Editor 的 diff 使用 LatestTask：每个编辑器最多一个执行任务和一个可替换待办。新请求取消旧任务，结果同时检查版本；失败显示诊断，不伪装成“没有差异”。自定义语法也以修订号提交后台结果，逐行状态可复用。
 - GUI 中的 Git 查询和文件读入交给工作线程。需要返回值的用户操作使用模态等待边界，保持绘制和事件循环响应；后台刷新使用异步回调。提交编排在后台，实际交互进程通过 GUI 执行。
 - 进程由应用级 Supervisor 持有，视图关闭只解除交互并请求停止。终止宽限期独立于视图和父进程寿命，超时仍清理整个进程组。退出应用执行有界清理。
@@ -81,3 +86,9 @@ commit 使用临时 index 保存用户审阅的树。执行前核对 HEAD/index�
 长期回归覆盖提交竞态、hook 扩大提交、事务失败/旧令牌、缓存预算、编码与原子保存、外部重载保草稿、进程组/取消/输出上限、增量语法、单任务调度、插件契约，以及既有 UI 功能。发布前另跑 ASan/UBSan 和原生窗口检查。Windows 工作流仅 `workflow_dispatch` 手动触发；安装器版本从 CMake 统一生成。macOS 本地测试通过不能替代 Windows 原生运行验证。
 
 运行配置与第三方启动类型的真实契约见 [运行扩展 v1](LAUNCH_PROVIDERS.md)。配置界面、RunController 与 RunGutter 位于桌面适配层；Console 只执行已解析计划，不再判断 npm/Python 等类型。运行入口单独占用 Scintilla margin 3 / marker 8，不占用断点和 diff 的位置。
+
+## 变更文件模型与 Push 一致性
+
+变更文件读取与层级构建分开：Git 返回路径值，ChangedFilesView 通过 LatestTask 后台构建共享 Tree。UI 只给可见索引取显示值，不创建每文件一个 QObject，不全量展开。提交勾选按子树累计叶子计数，最终输出显式选中路径；加载期间禁用旧树，过期结果不能覆盖新树。选择和展开通过路径恢复，不保留已失效的模型索引。
+
+Push Plan 固定完整目标 URL、源提交 OID、目标 ref；执行不重新解析 remote 别名。成功后只在 remote URL/fetch 映射仍一致时，通过 compare-and-swap 更新远程跟踪 ref；设置 upstream 前再次核对本地源分支。后续元数据更新失败显示独立警告，不把已经成功的 push 说成失败，不覆盖其他工具推进的跟踪分支。

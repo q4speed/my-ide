@@ -60,8 +60,6 @@ QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QKeySequenceEdit {
     border-radius:@radiuspx; min-height:@heightpx; padding:0 9px;
     selection-background-color:#38587c; placeholder-text-color:@muted;
 }
-QLineEdit[role="terminalInput"] { background:@canvas; border:0; border-radius:0; padding:4px 8px; }
-QLineEdit[role="terminalInput"]:focus { border:0; }
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus, QKeySequenceEdit:focus { border-color:@accent; }
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled { color:#687584; background:@surface; }
 QKeySequenceEdit QLineEdit { border:0; padding:0; }
@@ -124,11 +122,11 @@ QSplitter[role="workspaceSplit"]::handle:hover { background:@border; }
 QSplitter[role="panelSplit"]::handle { background:@canvas; }
 QSplitter[role="panelSplit"]::handle:hover { background:@border; }
 QWidget[role="toolPanel"] { background:@canvas; border:0; border-radius:7px; }
-QTreeWidget[role="panelView"] { background:@canvas; border:0; }
-QTreeWidget[role="panelMain"] { background:@content; border:0; border-radius:4px; }
-QTreeWidget[role="panelMain"]::item { padding:2px @cellPadpx; }
-QTreeWidget[role="panelView"] QHeaderView::section { background:@canvas; border:0; padding:7px 8px; }
-QTreeWidget[role="panelMain"] QHeaderView::section { background:@content; border:0; padding:7px @headingPadpx; }
+QTreeView[role="panelView"] { background:@canvas; border:0; }
+QTreeView[role="panelMain"] { background:@content; border:0; border-radius:4px; }
+QTreeView[role="panelMain"]::item { padding:2px @cellPadpx; }
+QTreeView[role="panelView"] QHeaderView::section { background:@canvas; border:0; padding:7px 8px; }
+QTreeView[role="panelMain"] QHeaderView::section { background:@content; border:0; padding:7px @headingPadpx; }
 QTabWidget::pane { border:0; }
 QTabBar::tab { border:0; padding:6px 9px; background:@surface; color:@muted; }
 QTabBar::tab:selected { background:@canvas; color:@text; }

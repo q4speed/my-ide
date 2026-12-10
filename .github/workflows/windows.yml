@@ -26,6 +26,7 @@ jobs:
           cp -r examples stage/
           cp -r build/debug stage/
           mkdir -p stage/licenses
+          cp third_party/libvterm/LICENSE stage/licenses/libvterm-MIT.txt
           pacman -Qq | while read -r package; do
             pacman -Ql "$package" | awk '$2 ~ /\/share\/licenses\// && $2 !~ /\/$/ {print $2}' | while read -r license; do
               test -f "$license" || continue

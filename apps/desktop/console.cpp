@@ -3,7 +3,6 @@
 #include "appearance.h"
 #include "gitlogpanel.h"
 #include "logview.h"
-#include "terminalshells.h"
 #include "processsupervisor.h"
 #include "systemmessages.h"
 #ifdef Q_OS_UNIX
@@ -54,7 +53,6 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     show();
     if (!page)
         page = new QWidget;
-    const bool terminal=!page->property("terminalRoot").toString().isEmpty();
     auto layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
     auto log = new LogView;
@@ -71,7 +69,6 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     auto search = new QLineEdit;
     search->setPlaceholderText("搜索此进程的输出，回车查找下一处");
     layout->addWidget(search);
-    search->setVisible(!terminal);
     connect(search, &QLineEdit::returnPressed, log, [log, search] {
         if (search->text().isEmpty())
             return;
@@ -81,8 +78,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
         }
     });
     auto input = new QLineEdit;
-    input->setPlaceholderText(terminal?"输入命令，Enter 执行":"输入命令或程序输入，回车发送");
-    if(terminal) {input->setObjectName("terminalInput");input->setFont(appearance::codeFont());input->setProperty("role","terminalInput");log->setObjectName("terminalOutput");}
+    input->setPlaceholderText("输入命令或程序输入，回车发送");
     layout->addWidget(input);
     auto p = processes::create(page);
     sessions[page] = p;
@@ -92,15 +88,14 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     p->setProcessChannelMode(QProcess::MergedChannels);
     auto buffer = std::make_shared<QByteArray>();
     auto decoder = std::make_shared<QStringDecoder>(QStringDecoder::Utf8);
-    auto filter=std::make_shared<terminals::TextFilter>();
-    auto flush = [log, buffer, decoder, terminal, filter] {
+    auto flush = [log, buffer, decoder] {
         if (buffer->isEmpty())
             return;
         bool tail = log->verticalScrollBar()->value() >= log->verticalScrollBar()->maximum() - 2;
         QTextCursor c(log->document());
         c.movePosition(QTextCursor::End);
         auto text=QString((*decoder)(*buffer));
-        c.insertText(terminal?filter->feed(text):text);
+        c.insertText(text);
         constexpr int maximumCharacters = 2 * 1024 * 1024;
         if (log->document()->characterCount() > maximumCharacters) {
             QTextCursor trim(log->document());
@@ -115,12 +110,13 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     };
     auto timer = new QTimer(page);
     timer->setInterval(75);
+    timer->setSingleShot(true);
     connect(timer, &QTimer::timeout, page, flush);
-    timer->start();
-    connect(p, &QProcess::readyRead, page, [p, buffer] {
+    connect(p, &QProcess::readyRead, page, [p, buffer, timer] {
         buffer->append(p->readAll());
         if (buffer->size() > 512 * 1024)
             *buffer = "[输出过快，已截断]\n" + buffer->right(256 * 1024);
+        if(!timer->isActive())timer->start();
     });
     connect(p, &QProcess::finished, page, [=](int code, QProcess::ExitStatus) {
         flush();
@@ -143,7 +139,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     else
         tabs->setTabText(tabs->indexOf(page), title);
     tabs->setCurrentWidget(page);
-    if(!terminal)log->appendPlainText("$ " + program + " " + args.join(' '));
+    log->appendPlainText("$ " + program + " " + args.join(' '));
     launches::Config config;
     config.id = "console:" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     config.name = title;
@@ -154,7 +150,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     plan.cwd = root;
     plan.environment = environment;
     plans[page] = {config, plan};
-    if(!terminal)addSessionControls(page, layout, log, p);
+    addSessionControls(page, layout, log, p);
     p->start(program, args);
     return p;
 }
