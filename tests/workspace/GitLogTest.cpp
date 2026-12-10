@@ -131,6 +131,14 @@ int main(int argc, char **argv) {
               "selection after filtering loads details");
         ProjectWindow window(root.path());
         window.show();
+        QTreeWidgetItem *folder=nullptr;
+        check(await([&]{
+            for(QTreeWidgetItemIterator it(window.tree);*it;++it)
+                if((*it)->data(0,Qt::UserRole+1).toString()=="new")folder=*it;
+            return folder!=nullptr;
+        }),"project folder loaded");
+        check(!folder->isExpanded(),"project does not expand subdirectories by default");
+        folder->setExpanded(true);
         auto colour = [&] {
             for (QTreeWidgetItemIterator it(window.tree); *it; ++it)
                 if ((*it)->data(0, Qt::UserRole).toString() == "new/literal1.txt")

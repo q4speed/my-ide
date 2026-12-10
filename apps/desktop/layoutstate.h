@@ -9,4 +9,7 @@ void splitter(QSplitter *, const QString &id, Defaults defaults, const QString &
 void header(QHeaderView *, const QString &id, const QString &scope = {}, int initialFillSection = -1);
 bool customized(const QObject *);
 void dock(QDockWidget *, const QString &id);
+// Directory items expose a stable relative path through pathRole. Restores lazy children as they arrive.
+// Delete the returned binding before rebinding the same view to a different project.
+QObject *tree(QTreeWidget *, const QString &id, const QString &scope, int pathRole = Qt::UserRole + 1);
 } // namespace layoutstate

@@ -20,7 +20,7 @@
 | `src/languages` / `ide_languages` | 文件识别、语言注册、关键字组、自定义语法编译及逐行解析。仅 Qt Core。 |
 | `src/extensions` / `ide_extensions` | 插件清单事务加载、稳定命令 ID、受限请求/响应。依赖 execution。 |
 | `src/application` / `ide_tasks` | 单执行任务与替换待办、受限扩展任务、取消域。依赖 Qt Concurrent 和 execution。 |
-| `apps/desktop/layoutstate.*` / `ide_layout` | 可复用分隔条、列宽、Dock 尺寸保存恢复，含默认布局与可见性保护；只依赖 Qt Widgets。 |
+| `apps/desktop/layoutstate.*` / `ide_layout` | 可复用分隔条、列宽、Dock 尺寸及按项目目录树展开状态的保存恢复，含默认布局与可见性保护；只依赖 Qt Widgets。 |
 | `apps/desktop` / `ide_editor` | Scintilla 适配、差异标记/旧文、Markdown 预览、内容滚动映射。依赖 comparison、languages、tasks，不依赖 SQLite。 |
 | `ide_file_tree_ui` | ChangedFilesView 按需生成 QModelIndex，Git Log、Push、Commit 共用；后台构建，保留路径选择与展开状态。 |
 | `ide_terminal_ui` | 原生网格绘制、键盘/IME、滚动历史与链接；通过 MIT 许可的 libvterm 维护 VT 状态，依赖 ide_terminal。 |
@@ -92,3 +92,5 @@ commit 使用临时 index 保存用户审阅的树。执行前核对 HEAD/index�
 变更文件读取与层级构建分开：Git 返回路径值，ChangedFilesView 通过 LatestTask 后台构建共享 Tree。UI 只给可见索引取显示值，不创建每文件一个 QObject，不全量展开。提交勾选按子树累计叶子计数，最终输出显式选中路径；加载期间禁用旧树，过期结果不能覆盖新树。选择和展开通过路径恢复，不保留已失效的模型索引。
 
 Push Plan 固定完整目标 URL、源提交 OID、目标 ref；执行不重新解析 remote 别名。成功后只在 remote URL/fetch 映射仍一致时，通过 compare-and-swap 更新远程跟踪 ref；设置 upstream 前再次核对本地源分支。后续元数据更新失败显示独立警告，不把已经成功的 push 说成失败，不覆盖其他工具推进的跟踪分支。
+
+目录树展开状态由 `layoutstate::tree` 统一绑定，使用项目路径隔离的稳定相对目录路径保存。恢复动作不反写用户状态；惰性加载的 Git 忽略目录在子节点异步到达后继续恢复。折叠父目录保留其后代的展开记忆，完全收起根节点也会保留；新项目仅显示展开的根节点。批量操作合并写入，绑定销毁前刷新最后一次变更，切换项目时先销毁旧绑定再建立新绑定。

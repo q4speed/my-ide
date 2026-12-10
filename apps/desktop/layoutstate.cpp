@@ -39,6 +39,78 @@ class Pending : public QObject {
     QVariant stored() const { return dirty ? value : QSettings().value(storageKey); }
     ~Pending() override { flush(); }
 };
+class TreeState final : public Pending {
+    QTreeWidget *view;
+    int pathRole;
+    QSet<QString> expanded;
+    bool applying = false, queued = false, dirty = false;
+    void savePaths() {
+        if (!dirty)
+            return;
+        auto paths = expanded.values();
+        paths.sort();
+        save(paths);
+        dirty = false;
+    }
+    void schedule() {
+        if (queued)
+            return;
+        queued = true;
+        QTimer::singleShot(0, this, [this] {
+            queued = false;
+            savePaths();
+            QScopedValueRollback<bool> guard(applying, true);
+            QList<QTreeWidgetItem *> pending;
+            for (int i = 0; i < view->topLevelItemCount(); ++i)
+                pending << view->topLevelItem(i);
+            while (!pending.isEmpty()) {
+                auto item = pending.takeLast();
+                auto path = item->data(0, pathRole);
+                if (!path.isValid() || item->data(0, Qt::UserRole).isValid())
+                    continue;
+                const bool open = expanded.contains(path.toString());
+                item->setExpanded(open);
+                // Do not load hidden descendants; their remembered flags survive a parent collapse.
+                if (open)
+                    for (int i = 0; i < item->childCount(); ++i)
+                        pending << item->child(i);
+            }
+        });
+    }
+    void changed(QTreeWidgetItem *item, bool open) {
+        if (applying || !item->data(0, pathRole).isValid())
+            return;
+        auto path = item->data(0, pathRole).toString();
+        if (open)
+            expanded.insert(path);
+        else
+            expanded.remove(path);
+        dirty = true;
+        schedule();
+    }
+  public:
+    TreeState(QTreeWidget *tree, QString storage, int role)
+        : Pending(tree, std::move(storage)), view(tree), pathRole(role) {
+        auto value = stored();
+        // A new project shows its root, with all subdirectories initially closed.
+        if (!value.isValid())
+            expanded.insert(QString{});
+        else
+            for (const auto &path : value.toStringList())
+                expanded.insert(path);
+        connect(view, &QTreeWidget::itemExpanded, this, [this](auto item) { changed(item, true); });
+        connect(view, &QTreeWidget::itemCollapsed, this, [this](auto item) { changed(item, false); });
+        connect(view->model(), &QAbstractItemModel::rowsInserted, this, [this] { schedule(); });
+        connect(view->model(), &QAbstractItemModel::modelReset, this, [this] { schedule(); });
+        connect(view->model(), &QAbstractItemModel::dataChanged, this,
+                [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                    if (roles.isEmpty() || roles.contains(pathRole))
+                        schedule();
+                });
+        schedule();
+    }
+    ~TreeState() override { savePaths(); }
+};
 class SplitState final : public Pending {
     QSplitter *view;
     Defaults defaults;
@@ -235,6 +307,10 @@ void header(QHeaderView *view, const QString &id, const QString &scope, int init
     Q_ASSERT(!view->property("layoutStateBound").toBool());
     view->setProperty("layoutStateBound", true);
     new HeaderState(view, key("header", id, scope), initialFillSection);
+}
+QObject *tree(QTreeWidget *view, const QString &id, const QString &scope, int pathRole) {
+    Q_ASSERT(!id.isEmpty() && !scope.isEmpty());
+    return new TreeState(view, key("tree", id, scope), pathRole);
 }
 bool customized(const QObject *view) { return view->property("layoutCustomized").toBool(); }
 void dock(QDockWidget *view, const QString &id) { new DockState(view, key("dock", id)); }

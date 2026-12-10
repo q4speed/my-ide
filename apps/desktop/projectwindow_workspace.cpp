@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projectwindow_p.h"
+#include "layoutstate.h"
 void ProjectWindow::showProjectContext(const QString &path, const QPoint &position) {
     if (auto item = treeNode(path))
         tree->setCurrentItem(item);
@@ -152,8 +153,11 @@ void ProjectWindow::openRoot(const QString &requested) {
     projectTitle->setIcon(recentprojects::icon(root));
     projectTitle->setToolTip(root + "\n打开或切换最近项目");
     projectMenu->setCurrentProject(root);
+    delete treeState;
+    treeState = nullptr;
     treeNodes.clear();
     tree->clear();
+    treeState = layoutstate::tree(tree, "project.files", root);
     if (!watcher.directories().isEmpty())
         watcher.removePaths(watcher.directories());
     if (!watcher.files().isEmpty())
@@ -396,17 +400,6 @@ void ProjectWindow::drawTree() {
         return;
     }
     ++treeGeneration;
-    QSet<QString> expanded;
-    QString selected;
-    bool initial = !tree->topLevelItemCount();
-    int scroll = tree->verticalScrollBar()->value();
-    for (QTreeWidgetItemIterator it(tree); *it; ++it) {
-        auto path = (*it)->data(0, Qt::UserRole + 1).toString();
-        if ((*it)->isExpanded())
-            expanded.insert(path);
-        if ((*it)->isSelected())
-            selected = path;
-    }
     tree->setUpdatesEnabled(false);
     treeNodes.clear();
     tree->clear();
@@ -422,27 +415,8 @@ void ProjectWindow::drawTree() {
     font.setWeight(QFont::DemiBold);
     project->setFont(0, font);
     populateTracked(project);
-    project->setExpanded(initial || expanded.contains(QString{}));
-    // Restore only branches that were open. Root's first level is expanded on first use.
-    QList<QTreeWidgetItem *> pending{project};
-    while (!pending.isEmpty()) {
-        auto parent = pending.takeLast();
-        for (int i = 0; i < parent->childCount(); ++i) {
-            auto child = parent->child(i);
-            auto path = child->data(0, Qt::UserRole + 1).toString();
-            if (!child->data(0, Qt::UserRole).isValid() && !snapshot.isIgnored(path) &&
-                (expanded.contains(path) || (initial && parent == project))) {
-                populateTracked(child);
-                child->setExpanded(true);
-                pending << child;
-            }
-        }
-    }
-    if (auto item = treeNodes.value(selected))
-        tree->setCurrentItem(item);
     refreshTreeColors();
     tree->setUpdatesEnabled(true);
-    tree->verticalScrollBar()->setValue(scroll);
 }
 
 void ProjectWindow::refreshTreeColors() {

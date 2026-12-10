@@ -110,6 +110,7 @@ class ProjectWindow : public QMainWindow {
     std::optional<QString> contextPath;
     bool treeTargetPreferred = false;
     QHash<QString, QTreeWidgetItem *> treeNodes;
+    QObject *treeState = nullptr;
     QHash<Editor *, quint64> baselineRequests, reloadRequests;
     QString lastFind;
 };
