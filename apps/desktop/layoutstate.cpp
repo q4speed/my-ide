@@ -11,6 +11,11 @@ QString key(const QString &kind, const QString &id, const QString &scope = {}) {
                                                .toHex());
     return "layout/v1/" + group + "/" + kind + "/" + id;
 }
+bool resumed(const QWidget *view, QEvent *event) {
+    return event->type()==QEvent::DynamicPropertyChange &&
+           static_cast<QDynamicPropertyChangeEvent*>(event)->propertyName()=="layoutStateSuspended" &&
+           !view->property("layoutStateSuspended").toBool();
+}
 class Pending : public QObject {
     QString storageKey;
     QVariant value;
@@ -114,6 +119,7 @@ class TreeState final : public Pending {
 class SplitState final : public Pending {
     QSplitter *view;
     Defaults defaults;
+    int elasticSection;
     bool ready = false, applying = false, queued = false;
     bool visible() const {
         if (!view->isVisible() || view->count() < 2)
@@ -143,11 +149,13 @@ class SplitState final : public Pending {
         return total > 0 ? result : QList<int>{};
     }
     void apply() {
+        if (view->property("layoutStateSuspended").toBool())
+            return;
         if (!visible()) {
             ready = false;
             return;
         }
-        if (ready)
+        if (ready && elasticSection < 0)
             return;
         const int total = (view->orientation() == Qt::Horizontal ? view->width() : view->height()) -
                           view->handleWidth() * (view->count() - 1);
@@ -159,12 +167,29 @@ class SplitState final : public Pending {
         if (sizes.isEmpty())
             sizes = defaults(*view);
         if (sizes.size() == view->count()) {
-            double sum = std::accumulate(sizes.begin(), sizes.end(), 0.0);
-            if (sum > 0) {
-                for (auto &n : sizes)
-                    n = qMax(0, qRound(n * total / sum));
-                view->setSizes(sizes);
+            if (elasticSection < 0) {
+                double sum = std::accumulate(sizes.begin(), sizes.end(), 0.0);
+                if (sum > 0)
+                    for (auto &n : sizes)
+                        n = qMax(0, qRound(n * total / sum));
+            } else {
+                qint64 fixed = 0;
+                for (int i = 0; i < sizes.size(); ++i)
+                    if (i != elasticSection) fixed += sizes[i];
+                auto content = view->widget(elasticSection);
+                auto minimum = content->minimumSize().expandedTo(content->minimumSizeHint());
+                int floor = qBound(0, view->orientation()==Qt::Horizontal ? minimum.width() : minimum.height(), total);
+                int budget = total-floor;
+                int used = 0;
+                for (int i = 0; i < sizes.size(); ++i) if (i != elasticSection) {
+                    if (fixed > budget)
+                        sizes[i] = qMax(0, int(qint64(sizes[i])*budget/qMax<qint64>(1,fixed)));
+                    used += sizes[i];
+                }
+                sizes[elasticSection] = qMax(0,total-used);
             }
+            if (view->sizes()!=sizes)
+                view->setSizes(sizes);
         }
         ready = true;
         applying = false;
@@ -179,21 +204,23 @@ class SplitState final : public Pending {
         });
     }
     bool eventFilter(QObject *, QEvent *event) override {
+        if (view->property("layoutStateSuspended").toBool())
+            return false;
         if (event->type() == QEvent::Hide)
             ready = false;
-        if (event->type() == QEvent::Show || event->type() == QEvent::Hide || event->type() == QEvent::Resize)
+        if (event->type() == QEvent::Show || event->type() == QEvent::Hide || event->type() == QEvent::Resize || resumed(view,event))
             schedule();
         return false;
     }
 
   public:
-    SplitState(QSplitter *s, QString id, Defaults initial)
-        : Pending(s, std::move(id)), view(s), defaults(std::move(initial)) {
+    SplitState(QSplitter *s, QString id, Defaults initial, int elastic)
+        : Pending(s, std::move(id)), view(s), defaults(std::move(initial)), elasticSection(elastic) {
         view->installEventFilter(this);
         for (int i = 0; i < view->count(); ++i)
             view->widget(i)->installEventFilter(this);
         connect(view, &QSplitter::splitterMoved, this, [this] {
-            if (applying || !visible())
+            if (applying || view->property("layoutStateSuspended").toBool() || !visible())
                 return;
             QVariantList values;
             for (int n : view->sizes())
@@ -203,6 +230,21 @@ class SplitState final : public Pending {
             ready = true;
         });
         schedule();
+    }
+};
+class WindowState final : public Pending {
+    QMainWindow *view;
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (view->isVisible() && (event->type()==QEvent::Resize || event->type()==QEvent::Move ||
+            event->type()==QEvent::WindowStateChange || event->type()==QEvent::Close))
+            save(view->saveGeometry());
+        return false;
+    }
+  public:
+    WindowState(QMainWindow *window, QString storage) : Pending(window,std::move(storage)),view(window) {
+        auto geometry=stored().toByteArray();
+        if(!geometry.isEmpty())view->restoreGeometry(geometry);
+        view->installEventFilter(this);
     }
 };
 class HeaderState final : public Pending {
@@ -274,9 +316,11 @@ class DockState final : public Pending {
     QDockWidget *view;
     bool ready = false;
     bool eventFilter(QObject *, QEvent *e) override {
-        if (e->type() == QEvent::Show && !ready)
+        if (view->property("layoutStateSuspended").toBool())
+            return false;
+        if ((e->type() == QEvent::Show || resumed(view,e)) && !ready)
             QTimer::singleShot(0, this, [this] {
-                if (!view->isVisible())
+                if (!view->isVisible() || view->property("layoutStateSuspended").toBool())
                     return;
                 auto value = stored().toInt();
                 if (auto window = qobject_cast<QMainWindow *>(view->parentWidget());
@@ -295,12 +339,13 @@ class DockState final : public Pending {
     }
 };
 } // namespace
-void splitter(QSplitter *view, const QString &id, Defaults defaults, const QString &scope) {
+void splitter(QSplitter *view, const QString &id, Defaults defaults, const QString &scope, int elasticSection) {
     Q_ASSERT(!id.isEmpty());
     Q_ASSERT(!view->property("layoutStateBound").toBool());
     view->setProperty("layoutStateBound", true);
     view->setObjectName("layout/" + id);
-    new SplitState(view, key("splitter", id, scope), std::move(defaults));
+    Q_ASSERT(elasticSection >= -1 && elasticSection < view->count());
+    new SplitState(view, key("splitter", id, scope), std::move(defaults), elasticSection);
 }
 void header(QHeaderView *view, const QString &id, const QString &scope, int initialFillSection) {
     Q_ASSERT(!id.isEmpty());
@@ -312,6 +357,8 @@ QObject *tree(QTreeWidget *view, const QString &id, const QString &scope, int pa
     Q_ASSERT(!id.isEmpty() && !scope.isEmpty());
     return new TreeState(view, key("tree", id, scope), pathRole);
 }
+void window(QMainWindow *view, const QString &id) { new WindowState(view,key("window",id)); }
+void setSuspended(QWidget *view, bool value) { view->setProperty("layoutStateSuspended", value); }
 bool customized(const QObject *view) { return view->property("layoutCustomized").toBool(); }
 void dock(QDockWidget *view, const QString &id) { new DockState(view, key("dock", id)); }
 } // namespace layoutstate

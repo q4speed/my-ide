@@ -325,7 +325,7 @@ void Editor::applyFont() {
         view->SendScintilla(QsciScintilla::SCI_SETEXTRADESCENT,extra-extra/2);
     }
     configureChangeMarkers();
-    auto ui=QApplication::font();markdownPreview->document()->setDefaultFont(ui);
+    markdownPreview->applyFont();
     if(markdown&&markdownPreview->isVisible())updateMarkdown();
     paintHunks();
 }

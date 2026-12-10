@@ -8,8 +8,14 @@ public:
     std::function<bool(QWidget*)> confirmClose;
     std::function<bool(QWidget*)> isModified;
     std::function<void(QWidget*)> release;
+    std::function<void()> toggleMaximize;
 
     explicit EditorTabs(QWidget* parent=nullptr):QTabWidget(parent){
+        connect(this,&QTabWidget::tabBarDoubleClicked,this,[this](int index){
+            if(index<0||!toggleMaximize)return;
+            setCurrentIndex(index);
+            toggleMaximize();
+        });
         tabBar()->setContextMenuPolicy(Qt::CustomContextMenu);
         connect(tabBar(),&QWidget::customContextMenuRequested,this,[this](QPoint point){
             int index=tabBar()->tabAt(point);if(index<0)return;

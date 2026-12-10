@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#include "markdownpreview.h"
+#include "markdownstyle.h"
+namespace {
+bool codeBlock(const QTextBlock &block) {
+    auto format = block.blockFormat();
+    return format.hasProperty(QTextFormat::BlockCodeFence) ||
+           format.hasProperty(QTextFormat::BlockCodeLanguage) || format.nonBreakableLines();
+}
+struct Run {
+    int start, length;
+    QTextCharFormat format;
+};
+void formatTables(QTextFrame *frame) {
+    for (auto child : frame->childFrames()) {
+        if (auto table = qobject_cast<QTextTable *>(child)) {
+            auto format = table->format();
+            format.setBorder(.75);
+            format.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+            format.setBorderBrush(QColor(theme::markdown::border));
+            format.setBorderCollapse(true);
+            format.setCellSpacing(0);
+            format.setCellPadding(markdownstyle::cellPaddingY);
+            format.setWidth(QTextLength(QTextLength::PercentageLength, 100));
+            format.setColumnWidthConstraints({});
+            format.setTopMargin(16);
+            format.setBottomMargin(16);
+            table->setFormat(format);
+            for (int row = 0; row < table->rows(); ++row)
+                for (int column = 0; column < table->columns(); ++column) {
+                    auto cell = table->cellAt(row, column);
+                    if (cell.row() != row || cell.column() != column)
+                        continue;
+                    auto style = cell.format().toTableCellFormat();
+                    style.setTopPadding(markdownstyle::cellPaddingY);
+                    style.setBottomPadding(markdownstyle::cellPaddingY);
+                    style.setLeftPadding(markdownstyle::cellPaddingX);
+                    style.setRightPadding(markdownstyle::cellPaddingX);
+                    style.setBorder(.75);
+                    style.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+                    style.setBorderBrush(QColor(theme::markdown::border));
+                    style.setBackground(
+                        QColor(row < format.headerRowCount() ? theme::content : theme::canvas));
+                    cell.setFormat(style);
+                }
+        }
+        formatTables(child);
+    }
+}
+} // namespace
+MarkdownPreview::MarkdownPreview(QWidget *parent) : QTextBrowser(parent) {
+    setObjectName("markdownPreview");
+    setFrameShape(QFrame::NoFrame);
+    setReadOnly(true);
+    setOpenLinks(false);
+    document()->setUndoRedoEnabled(false);
+    document()->setDocumentMargin(0);
+    auto option = document()->defaultTextOption();
+    option.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    document()->setDefaultTextOption(option);
+    auto colors = palette();
+    colors.setColor(QPalette::Base, QColor(theme::canvas));
+    colors.setColor(QPalette::Text, QColor(theme::markdown::text));
+    colors.setColor(QPalette::Link, QColor(theme::accent));
+    setPalette(colors);
+    applyFont();
+    connect(this, &QTextBrowser::anchorClicked, this, [this](QUrl url) {
+        if (url.toString().startsWith('#')) {
+            scrollToAnchor(url.fragment());
+            return;
+        }
+        auto resolved = document()->baseUrl().resolved(url);
+        if (resolved.isLocalFile()) {
+            if (openLocal)
+                openLocal(resolved.toLocalFile());
+        } else if (resolved.scheme() == "https" || resolved.scheme() == "http")
+            QDesktopServices::openUrl(resolved);
+    });
+}
+QVariant MarkdownPreview::loadResource(int type, const QUrl &name) {
+    auto url = document()->baseUrl().resolved(name);
+    if (type != QTextDocument::ImageResource || !url.isLocalFile())
+        return {};
+    QFileInfo file(url.toLocalFile());
+    if (file.size() > 16 * 1024 * 1024)
+        return {};
+    QImageReader reader(file.filePath());
+    auto size = reader.size();
+    if (!size.isValid() || qint64(size.width()) * size.height() > 40000000)
+        return {};
+    return reader.read();
+}
+void MarkdownPreview::applyFont() { document()->setDefaultFont(markdownstyle::bodyFont()); }
+void MarkdownPreview::setMarkdown(const QString &source) {
+    applyFont();
+    QTextBrowser::setMarkdown(source);
+    formatDocument();
+    updatePageMargins();
+}
+void MarkdownPreview::setPlainText(const QString &text) {
+    applyFont();
+    QTextBrowser::setPlainText(text);
+    formatDocument();
+    updatePageMargins();
+}
+void MarkdownPreview::formatDocument() {
+    auto doc = document();
+    auto body = markdownstyle::bodyFont(), mono = markdownstyle::codeFont();
+    qreal em = QFontMetricsF(body).height();
+    qreal pixelSize = QFontInfo(body).pixelSize();
+    bool previousCode = false;
+    QTextCursor edit(doc);
+    edit.beginEditBlock();
+    for (auto block = doc->begin(); block.isValid(); block = block.next()) {
+        auto format = block.blockFormat();
+        int heading = format.headingLevel(), quote = format.intProperty(QTextFormat::BlockQuoteLevel);
+        bool code = codeBlock(block);
+        QTextCursor cursor(block);
+        auto table = cursor.currentTable();
+        QList<Run> runs;
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            auto fragment = it.fragment();
+            if (fragment.isValid())
+                runs.append({fragment.position(), fragment.length(), fragment.charFormat()});
+        }
+        format.setTopMargin(0);
+        format.setBottomMargin(table ? 0 : em * .8);
+        format.setLineHeight(pixelSize *
+                                 (table ? markdownstyle::tableHeight : markdownstyle::paragraphHeight) / 100,
+                             QTextBlockFormat::FixedHeight);
+        if (heading) {
+            format.setTopMargin(block == doc->begin() ? 0
+                                                      : em * (heading == 1   ? 1.5
+                                                              : heading == 2 ? 1.6
+                                                                             : 1.3));
+            format.setBottomMargin(em * (heading == 1 ? .75 : heading == 2 ? .65 : .5));
+            format.setLineHeight(heading == 1   ? 125
+                                 : heading == 2 ? 130
+                                                : 135,
+                                 QTextBlockFormat::ProportionalHeight);
+        } else if (code) {
+            format.setNonBreakableLines(false);
+            format.setLineHeight(pixelSize * markdownstyle::codeHeight / 100, QTextBlockFormat::FixedHeight);
+            format.setLeftMargin(markdownstyle::codeInset);
+            format.setRightMargin(markdownstyle::codeInset);
+            format.setTopMargin(!previousCode ? markdownstyle::codeInset : 0);
+            format.setBottomMargin(
+                !block.next().isValid() || !codeBlock(block.next()) ? markdownstyle::codeInset : 0);
+            format.setBackground(QColor(theme::gutter));
+        } else if (block.textList())
+            format.setBottomMargin(em * .25);
+        if (quote) {
+            format.setLeftMargin(14 * quote);
+            format.setRightMargin(14);
+        }
+        cursor.setBlockFormat(format);
+        for (const auto &run : runs) {
+            auto style = run.format;
+            bool inlineCode = style.fontFixedPitch();
+            auto font = (code || inlineCode) ? mono : body;
+            style.clearProperty(QTextFormat::FontSizeAdjustment);
+            style.setFontFamilies(font.families());
+            style.setFontPointSize(font.pointSizeF() *
+                                   (heading ? markdownstyle::headings[qBound(1, heading, 6) - 1]
+                                    : code  ? .95
+                                            : 1));
+            style.setForeground(QColor(heading ? theme::markdown::heading
+                                       : quote ? theme::muted
+                                               : theme::markdown::text));
+            if (heading || (table && table->cellAt(cursor).row() < table->format().headerRowCount()))
+                style.setFontWeight(QFont::DemiBold);
+            if (inlineCode && !code)
+                style.setBackground(QColor(theme::raised));
+            if (style.isAnchor()) {
+                style.setForeground(QColor(theme::accent));
+                style.setFontUnderline(true);
+            }
+            cursor.setPosition(run.start);
+            cursor.setPosition(run.start + run.length, QTextCursor::KeepAnchor);
+            cursor.setCharFormat(style);
+        }
+        previousCode = code;
+    }
+    formatTables(doc->rootFrame());
+    edit.endEditBlock();
+}
+void MarkdownPreview::updatePageMargins() {
+    if (sizing)
+        return;
+    QScopedValueRollback<bool> guard(sizing, true);
+    qreal padding = viewport()->width() < markdownstyle::narrowWidth ? markdownstyle::narrowPadding
+                                                                     : markdownstyle::pagePadding;
+    qreal margin = padding + qMax(0.0, (viewport()->width() - 2 * padding - markdownstyle::maximumWidth) / 2);
+    auto frame = document()->rootFrame();
+    auto format = frame->frameFormat();
+    if (qAbs(format.leftMargin() - margin) < .1 && qAbs(format.topMargin() - padding) < .1)
+        return;
+    format.setLeftMargin(margin);
+    format.setRightMargin(margin);
+    format.setTopMargin(padding);
+    format.setBottomMargin(padding);
+    frame->setFrameFormat(format);
+}
+void MarkdownPreview::resizeEvent(QResizeEvent *event) {
+    QTextBrowser::resizeEvent(event);
+    updatePageMargins();
+}

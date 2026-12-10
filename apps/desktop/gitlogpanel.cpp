@@ -99,7 +99,7 @@ struct GitLogPanel::Impl {
         layoutstate::splitter(columns,"git.log.columns",[](const QSplitter &s){
             int left=qBound(170,s.width()/7,230),right=qBound(280,s.width()/4,560);
             return QList<int>{left,qMax(280,s.width()-left-right),right};
-        },root);
+        },root,1);
         layoutstate::header(commits->header(),"git.log.commits",root,0);
         columns->setStretchFactor(1, 1);
         details = new QLabel;

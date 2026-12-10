@@ -21,6 +21,6 @@ public:
 };
 QString stateText(State);
 Center& center();
-QAction* install(QMainWindow*);
+QAction* install(QMainWindow*, QMenu* viewMenu=nullptr);
 void show(QMainWindow*);
 }

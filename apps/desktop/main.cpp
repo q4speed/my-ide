@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "projectwindow_p.h"
+#include "layoutstate.h"
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("SampleIDE");
@@ -22,6 +23,7 @@ int main(int argc, char **argv) {
             [page](bool active, const QStringList &paths) { page->setSessionActive(active, paths); },
             [page] { return page->prepareApplicationExit(); }, [page] { return page->hasRunningTasks(); }};
     });
+    layoutstate::window(&host,"application");
     shell = &host;
     host.restore(root);
     host.show();

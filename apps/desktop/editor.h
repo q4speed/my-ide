@@ -7,6 +7,7 @@
 #include <QtWidgets>
 #include <optional>
 
+class MarkdownPreview;
 class Editor : public QWidget {
   public:
     Editor();
@@ -39,7 +40,7 @@ public:
     RunGutter* runGutter;
     QWidget* sourcePane;
     QSplitter* markdownSplit;
-    QTextBrowser* markdownPreview;
+    MarkdownPreview* markdownPreview;
     QTimer previewTimer;
     bool markdown=false;
     int currentMarkdownMode=2;

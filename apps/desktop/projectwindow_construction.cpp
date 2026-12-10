@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "layoutstate.h"
+#include "editorareafocus.h"
 #include "terminalview.h"
 #include "projectwindow_p.h"
 ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
@@ -21,6 +22,7 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     bar->setMovable(false);
     auto fileMenu = menuBar()->addMenu("文件");
     auto editMenu = menuBar()->addMenu("编辑");
+    auto viewMenu = menuBar()->addMenu("视图");
     auto reviewMenu = menuBar()->addMenu("审阅");
     auto gitMenu = menuBar()->addMenu("Git");
     auto runMenu = menuBar()->addMenu("运行");
@@ -389,7 +391,7 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     statusBar()->setSizeGripEnabled(false);
     statusBar()->setContentsMargins(0, 0, 0, 0);
     statusBar()->addPermanentWidget(mode);
-    shortcuts::bind(systemmessages::install(this), "systemMessages", "视图");
+    shortcuts::bind(systemmessages::install(this,viewMenu), "systemMessages", "视图");
     markdownActions = new QWidget(context);
     auto markdownRow = new QHBoxLayout(markdownActions);
     markdownRow->setContentsMargins(0, 0, 0, 0);
@@ -431,10 +433,29 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     v->setStretchFactor(1, 1);
     layoutstate::splitter(h, "workspace.columns", [](const QSplitter &s) {
         int side=qBound(240,s.width()/5,340); return QList<int>{side,qMax(300,s.width()-side)};
-    },root);
+    },root,1);
     layoutstate::splitter(v, "workspace.output", [](const QSplitter &s) {
         int output=qBound(340,s.height()/2,600); return QList<int>{qMax(180,s.height()-output),output};
-    },root);
+    },root,0);
+
+    QList<QWidget *> focusPanels{left, console};
+    for(auto dock:findChildren<QDockWidget*>())focusPanels.append(dock);
+    auto editorFocus = new EditorAreaFocus(this, focusPanels);
+    auto maximizeEditor = viewMenu->addAction("最大化编辑区");
+    maximizeEditor->setCheckable(true);
+    maximizeEditor->setEnabled(false);
+    maximizeEditor->setShortcut(QKeySequence("Ctrl+Shift+F12"));
+    maximizeEditor->setToolTip("双击文件标签可最大化编辑区，再次双击恢复布局");
+    shortcuts::bind(maximizeEditor,"maximizeEditor","视图");
+    QPointer<QAction> maximizeGuard(maximizeEditor);
+    QPointer<EditorAreaFocus> focusGuard(editorFocus);
+    editorFocus->changed=[maximizeGuard](bool maximized){if(maximizeGuard)maximizeGuard->setChecked(maximized);};
+    connect(maximizeEditor,&QAction::triggered,editorFocus,[editorFocus]{editorFocus->toggle();});
+    editorTabs->toggleMaximize=[maximizeGuard]{if(maximizeGuard)maximizeGuard->trigger();};
+    connect(tabs,&QTabWidget::currentChanged,maximizeEditor,[this,focusGuard,maximizeGuard]{
+        if(maximizeGuard)maximizeGuard->setEnabled(tabs->count()>0);
+        if(!tabs->count()&&focusGuard)focusGuard->restore();
+    });
 
     console->openLocation = [this](QString path, int line) {
         auto rel = QDir(ws->root).relativeFilePath(path);

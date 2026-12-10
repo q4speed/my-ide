@@ -45,7 +45,7 @@ void Center::publish(QString source,QString title,State state,QString details,QS
 void Center::clearFinished(){for(int i=entries.size()-1;i>=0;--i)if(entries[i].state!=State::Running){beginRemoveRows({},i,i);entries.removeAt(i);endRemoveRows();}save();}
 Center& center(){static auto value=new Center(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/messages.json",qApp);return *value;}
 void show(QMainWindow* window){if(auto dock=window->findChild<QDockWidget*>("systemMessages")){dock->show();dock->raise();}}
-QAction* install(QMainWindow* window){
+QAction* install(QMainWindow* window,QMenu* menu){
     auto& model=center();auto dock=new QDockWidget("系统消息",window);dock->setObjectName("systemMessages");layoutstate::dock(dock,"messages.height");dock->setAllowedAreas(Qt::BottomDockWidgetArea);dock->setFeatures(QDockWidget::DockWidgetClosable);
     auto page=new QWidget;auto layout=new QVBoxLayout(page);layout->setContentsMargins(12,8,12,10);layout->setSpacing(8);
     auto toolbar=new QHBoxLayout;auto filter=new QComboBox;filter->setObjectName("messageFilter");filter->addItems({"全部","失败与警告","执行中"});toolbar->addWidget(filter);toolbar->addStretch();
@@ -74,6 +74,6 @@ QAction* install(QMainWindow* window){
         busy->setVisible(running>0);auto latest=model.entry(0);button->setText(running?QString("系统消息 · %1 项执行中").arg(running):latest?"系统消息 · "+latest->title.left(24)+" · "+stateText(latest->state):"系统消息");
     };
     QObject::connect(&model,&QAbstractItemModel::rowsInserted,page,[refresh,list,proxy]{refresh();if(proxy->rowCount())list->setCurrentIndex(proxy->index(0,0));});QObject::connect(&model,&QAbstractItemModel::rowsRemoved,page,[refresh,update]{refresh();update();});QObject::connect(&model,&QAbstractItemModel::dataChanged,page,[refresh,window,&model](const QModelIndex& first){refresh();auto e=model.entry(first.row());if(e&&e->state!=State::Running)window->statusBar()->showMessage(e->title+" · "+stateText(e->state),8000);});refresh();
-    auto menu=window->menuBar()->addMenu("视图");auto action=dock->toggleViewAction();action->setText("系统消息");action->setShortcut(QKeySequence("Ctrl+Shift+M"));menu->addAction(action);return action;
+    if(!menu)menu=window->menuBar()->addMenu("视图");auto action=dock->toggleViewAction();action->setText("系统消息");action->setShortcut(QKeySequence("Ctrl+Shift+M"));menu->addAction(action);return action;
 }
 }
