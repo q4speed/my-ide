@@ -81,9 +81,10 @@ struct RunGutter::Impl {
             auto dirs = QSettings().value("launchProviders").toStringList();
             if (file.isEmpty() || !api->activate || code->length() > 1024 * 1024)
                 return;
-            if (dirs == loadedDirectories && !registry.recognizes(file))
+            auto text = code->text();
+            if (dirs == loadedDirectories && !registry.recognizes(file, text))
                 return;
-            task->submit({file, code->text(), revision, dirs, registry});
+            task->submit({file, std::move(text), revision, dirs, registry});
         });
         QObject::connect(
             code, &QsciScintilla::marginClicked, api, [this](int clicked, int line, Qt::KeyboardModifiers) {
@@ -97,13 +98,16 @@ struct RunGutter::Impl {
                             if (api->activate)
                                 api->activate(entry, launches::EntryAction::Run);
                         });
-                        auto debug = menu.addAction("Debug '" + entry.name + "'");
-                        debug->setEnabled(entry.debug);
-                        QObject::connect(debug, &QAction::triggered, api, [this, entry] {
-                            if (api->activate)
-                                api->activate(entry, launches::EntryAction::Debug);
-                        });
-                        debug->setToolTip(entry.debug ? "调试 Node.js 进程及子进程；浏览器页面代码需浏览器调试器。" : "此入口尚未提供调试适配器。");
+                        if (entry.debug) {
+                            auto debug = menu.addAction("Debug '" + entry.name + "'");
+                            debug->setToolTip(entry.type == "builtin.python"
+                                                  ? "使用所选 Python 解释器和 debugpy 调试整个脚本。"
+                                                  : "使用此启动类型配置的调试适配器。");
+                            QObject::connect(debug, &QAction::triggered, api, [this, entry] {
+                                if (api->activate)
+                                    api->activate(entry, launches::EntryAction::Debug);
+                            });
+                        }
                         auto save = menu.addAction("Save as Run Configuration…");
                         QObject::connect(save, &QAction::triggered, api, [this, entry] {
                             if (api->activate)

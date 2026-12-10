@@ -55,9 +55,8 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
         page = new QWidget;
     auto layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto log = new LogView;
-    log->setReadOnly(true);
-    log->setMaximumBlockCount(6000);
+    auto log = new ProcessLogView;
+    log->setMaximumBlockCount(0);
     log->setFont(appearance::codeFont());
     layout->addWidget(log);
     log->lineClicked = [this, root](QString line) {
@@ -66,20 +65,6 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
         if (m.hasMatch() && openLocation)
             openLocation(QDir(root).absoluteFilePath(m.captured(1)), m.captured(2).toInt());
     };
-    auto search = new QLineEdit;
-    search->setPlaceholderText("搜索此进程的输出，回车查找下一处");
-    layout->addWidget(search);
-    connect(search, &QLineEdit::returnPressed, log, [log, search] {
-        if (search->text().isEmpty())
-            return;
-        if (!log->find(search->text())) {
-            log->moveCursor(QTextCursor::Start);
-            log->find(search->text());
-        }
-    });
-    auto input = new QLineEdit;
-    input->setPlaceholderText("输入命令或程序输入，回车发送");
-    layout->addWidget(input);
     auto p = processes::create(page);
     sessions[page] = p;
     p->setWorkingDirectory(root);
@@ -92,18 +77,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
         if (buffer->isEmpty())
             return;
         bool tail = log->verticalScrollBar()->value() >= log->verticalScrollBar()->maximum() - 2;
-        QTextCursor c(log->document());
-        c.movePosition(QTextCursor::End);
-        auto text=QString((*decoder)(*buffer));
-        c.insertText(text);
-        constexpr int maximumCharacters = 2 * 1024 * 1024;
-        if (log->document()->characterCount() > maximumCharacters) {
-            QTextCursor trim(log->document());
-            trim.setPosition(0);
-            trim.setPosition(log->document()->characterCount() - maximumCharacters, QTextCursor::KeepAnchor);
-            trim.removeSelectedText();
-            trim.insertText("[较早输出已截断]\n");
-        }
+        log->appendOutput(QString((*decoder)(*buffer)));
         buffer->clear();
         if (tail)
             log->verticalScrollBar()->setValue(log->verticalScrollBar()->maximum());
@@ -121,25 +95,24 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     connect(p, &QProcess::finished, page, [=](int code, QProcess::ExitStatus) {
         flush();
         timer->stop();
-        log->appendPlainText(p->property("userStopped").toBool() ? "\n[已停止]"
-                                                                 : QString("\n[进程结束 · %1]").arg(code));
-        input->setEnabled(false);
+        log->appendOutput(p->property("userStopped").toBool() ? "\n[已停止]"
+                                                                 : QString("\n[进程结束 · %1]\n").arg(code));
+        log->finishInput();
     });
     connect(p, &QProcess::errorOccurred, page, [=](QProcess::ProcessError error) {
         if (error != QProcess::Crashed || !p->property("userStopped").toBool())
-            log->appendPlainText(p->errorString());
+            log->appendOutput(p->errorString() + "\n");
+        if (error == QProcess::FailedToStart) log->finishInput();
     });
-    connect(input, &QLineEdit::returnPressed, page, [=] {
-        auto s = input->text();
-        p->write(s.toLocal8Bit() + "\n");
-        input->clear();
-    });
+    log->inputSubmitted = [p](QString input) {
+        if (p->state() == QProcess::Running) p->write(input.toUtf8() + "\n");
+    };
     if (tabs->indexOf(page) < 0)
         tabs->addTab(page, title);
     else
         tabs->setTabText(tabs->indexOf(page), title);
     tabs->setCurrentWidget(page);
-    log->appendPlainText("$ " + program + " " + args.join(' '));
+    log->appendOutput("$ " + program + " " + args.join(' ') + "\n");
     launches::Config config;
     config.id = "console:" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     config.name = title;
@@ -151,6 +124,7 @@ QProcess *Console::launchOnPage(const QString &root, const QString &title, const
     plan.environment = environment;
     plans[page] = {config, plan};
     addSessionControls(page, layout, log, p);
+    log->setFocus();
     p->start(program, args);
     return p;
 }
@@ -507,12 +481,28 @@ void Console::addSessionControls(QWidget *page, QVBoxLayout *layout, QPlainTextE
                [debug] { debug->resume(true); });
         debug->stateChanged = [this, page] { refreshSessionControls(page); };
     }
-    button("sessionClear", "Clear · 清空此会话日志", Activity::Clear, [log] { log->clear(); });
+    button("sessionClear", "Clear · 清空此会话日志", Activity::Clear, [log] {
+        if (auto processLog = dynamic_cast<ProcessLogView *>(log)) processLog->clearOutput();
+        else log->clear();
+    });
     row->addStretch();
-    auto status = new QLabel(bar);
-    status->setObjectName("sessionStatus");
-    status->setProperty("role", "muted");
-    row->addWidget(status);
+    auto search = new QLineEdit(bar);
+    search->setObjectName("sessionSearch");
+    search->setPlaceholderText("搜索输出");
+    search->setToolTip("搜索此会话输出 · Enter 下一处，Shift+Enter 上一处");
+    search->setClearButtonEnabled(true);
+    search->setMaximumWidth(300);
+    search->setMinimumWidth(140);
+    row->addWidget(search);
+    connect(search, &QLineEdit::returnPressed, log, [log, search] {
+        if (search->text().isEmpty()) return;
+        const bool previous = QApplication::keyboardModifiers() & Qt::ShiftModifier;
+        auto flags = previous ? QTextDocument::FindBackward : QTextDocument::FindFlags{};
+        if (!log->find(search->text(), flags)) {
+            log->moveCursor(previous ? QTextCursor::End : QTextCursor::Start);
+            log->find(search->text(), flags);
+        }
+    });
     layout->insertWidget(0, bar);
     // A parent process can exit before its supervised child group is reaped.
     // Poll only during that short cleanup phase, never for an idle console.
@@ -550,11 +540,5 @@ void Console::refreshSessionControls(QWidget *page) {
     enable("sessionStepOver", paused);
     if (auto input = page->findChild<QLineEdit *>("debugExpression"))
         input->setEnabled(paused);
-    if (auto status = page->findChild<QLabel *>("sessionStatus"))
-        status->setText(pending                                  ? "重启中…"
-                        : !active                                ? "已结束"
-                        : stopping                               ? "停止中…"
-                        : process->state() == QProcess::Starting ? "启动中…"
-                        : paused                                 ? "已暂停"
-                                                                 : "运行中");
+
 }

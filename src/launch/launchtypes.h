@@ -53,11 +53,18 @@ class Registry {
     QList<Type> types() const { return registered; }
     Type type(const QString &) const;
     QStringList errors() const { return errors_; }
-    bool recognizes(const QString &) const;
+    bool recognizes(const QString &, const QString &text = {}) const;
     QStringList choices(const Config &, const QString &root, const QString &key, QString &error,
                         processes::Cancellation = {}) const;
     Discovery discover(const QString &file, const QString &text, processes::Cancellation = {}) const;
     Plan resolve(const QString &root, const Config &, bool debug, processes::Cancellation = {}) const;
 };
+struct ScriptHeader {
+    QString type;
+    QStringList command;
+    QString error;
+};
+ScriptHeader scriptHeader(const QString &file, const QString &text);
+Discovery scriptEntries(const QString &file, const QString &text, processes::Cancellation = {});
 Discovery npmEntries(const QString &file, const QString &text, processes::Cancellation = {});
 } // namespace launches

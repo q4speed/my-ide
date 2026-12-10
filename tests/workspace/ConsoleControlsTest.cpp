@@ -4,6 +4,7 @@
 #include "processsupervisor.h"
 #include "theme.h"
 #include <QtTest>
+#include <iostream>
 #include <stdexcept>
 #ifdef Q_OS_UNIX
 #include <cerrno>
@@ -22,6 +23,16 @@ bool await(std::function<bool()> test) {
 }
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
+    if (argc > 1 && QString(argv[1]) == "--echo") {
+        std::cout << "INPUT_READY\n" << std::flush;
+        std::string line;
+        while (std::getline(std::cin, line)) {
+            std::cout << "ECHO:" << line << "\n" << std::flush;
+            if (line == "done")
+                break;
+        }
+        return 0;
+    }
     if (argc > 1 && QString(argv[1]) == "--stay") {
         QTimer::singleShot(20000, &app, &QCoreApplication::quit);
         return app.exec();
@@ -87,6 +98,46 @@ int main(int argc, char **argv) {
         check(log->toPlainText().isEmpty() && console.canStop(), "clear preserves running process");
         console.stopAll();
         check(await([&] { return !console.hasRunningSessions(); }), "run processes reaped");
+        {
+            Console inlineConsole;
+            inlineConsole.resize(950, 400);
+            inlineConsole.launch(root.path(), "Interactive script", app.applicationFilePath(), {"--echo"});
+            auto output = dynamic_cast<ProcessLogView *>(inlineConsole.findChild<QPlainTextEdit *>());
+            check(output, "inline process view");
+            auto toolbar = inlineConsole.findChild<QWidget *>("sessionToolbar");
+            auto search = inlineConsole.findChild<QLineEdit *>("sessionSearch");
+            check(search && search->parentWidget() == toolbar, "search belongs to toolbar");
+            check(inlineConsole.findChildren<QLineEdit *>().size() == 1, "no separate stdin field");
+            check(!inlineConsole.findChild<QLabel *>("sessionStatus"), "no running status label");
+            check(await([&] { return output->toPlainText().contains("INPUT_READY"); }),
+                  "stdin fixture ready");
+            output->moveCursor(QTextCursor::End);
+            QTest::keyClicks(output, "draft");
+            output->appendOutput("ASYNC_OUTPUT\n");
+            check(output->toPlainText().endsWith("ASYNC_OUTPUT\ndraft"), "output preserves unsent input");
+            QTest::keyClick(output, Qt::Key_Return);
+            check(await([&] { return output->toPlainText().contains("ECHO:draft"); }),
+                  "inline enter sends stdin");
+            auto before = output->toPlainText();
+            output->selectAll();
+            QTest::keyClick(output, Qt::Key_Backspace);
+            check(output->toPlainText() == before, "output cannot be deleted through selection");
+            output->insertPlainText("");
+            QTest::keyClicks(output, "next");
+            check(output->toPlainText().endsWith("next"), "typing after output selection goes to tail");
+            QInputMethodEvent ime;
+            ime.setCommitString(QString::fromUtf8("中文"));
+            QApplication::sendEvent(output, &ime);
+            check(output->toPlainText().endsWith(QString::fromUtf8("next中文")), "inline IME commit");
+            output->clearOutput();
+            QTest::keyClick(output, Qt::Key_Backspace, Qt::ControlModifier);
+            QTest::keyClicks(output, "done");
+            if (qEnvironmentVariableIsSet("SIMPLE_IDE_INLINE_SCREENSHOT"))
+                inlineConsole.grab().save(qEnvironmentVariable("SIMPLE_IDE_INLINE_SCREENSHOT"));
+            QTest::keyClick(output, Qt::Key_Return);
+            check(await([&] { return !inlineConsole.hasRunningSessions(); }), "inline process finishes");
+            check(output->isReadOnly(), "ended process rejects stdin");
+        }
         if (argc > 2) {
             auto put = [&](QString path, QByteArray text) {
                 QFile file(root.filePath(path));

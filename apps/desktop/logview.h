@@ -23,3 +23,24 @@ class LogView : public QPlainTextEdit {
     QPoint pressedPosition;
     QUrl pressedUrl;
 };
+
+// Editable stdin tail in the same surface as immutable process output.
+class ProcessLogView final : public LogView {
+  public:
+    explicit ProcessLogView(QWidget *parent = nullptr);
+    void appendOutput(const QString &);
+    void finishInput();
+    void clearOutput();
+    std::function<void(QString)> inputSubmitted;
+
+  protected:
+    void keyPressEvent(QKeyEvent *) override;
+    void inputMethodEvent(QInputMethodEvent *) override;
+    void insertFromMimeData(const QMimeData *) override;
+    void contextMenuEvent(QContextMenuEvent *) override;
+
+  private:
+    int inputStart = 0;
+    bool accepting = true;
+    void prepareInput();
+};

@@ -106,3 +106,7 @@ commit 使用临时 index 保存用户审阅的树。执行前核对 HEAD/index�
 Push Plan 固定完整目标 URL、源提交 OID、目标 ref；执行不重新解析 remote 别名。成功后只在 remote URL/fetch 映射仍一致时，通过 compare-and-swap 更新远程跟踪 ref；设置 upstream 前再次核对本地源分支。后续元数据更新失败显示独立警告，不把已经成功的 push 说成失败，不覆盖其他工具推进的跟踪分支。
 
 仓库文档在根目录维护；`docs/` 仅保存本地规范与检查记录并被 Git 忽略，公共文档不能依赖其中的文件。构建与启动步骤见 [交付记录](DELIVERY.md)。测试目录中的 Markdown 是固定回归样本，不能随产品文档整理而改写。
+
+Python/Shell 的保守入口识别位于 `src/launch/scriptdiscovery.cpp`，只读取源码值，不执行项目代码；位置以 UTF-16 偏移返回，界面复用 RunGutter。Shell/Python 解释器解析属于启动提供者，显式路径优先；自动选择及准备错误经统一启动管线处理。源码图标、Current File 和保存配置复用相同计划解析，能力不足的类型不显示 Debug 菜单。
+
+Run 的 ProcessLogView 复用 LogView 的链接展示，维护只读输出与可编辑 stdin 尾部的边界。输出批量刷入时暂存并还原输入草稿与光标，按字符和行数限制历史；键盘、粘贴和 IME 只能编辑输入尾部。Console 仍以 QProcess 管理运行、停止和重启，不将普通 Run 伪装成 PTY；Terminal 的 VT/PTY 实现保持独立。Run/Debug 共用工具栏右侧会话搜索，状态由可用控制按钮及结束日志表达。

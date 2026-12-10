@@ -111,7 +111,7 @@ int main(int argc, char **argv) {
             {"fields", QJsonArray{QJsonObject{{"key", "value"}, {"label", "Value"}, {"kind", "choice"}}}}};
         put(extension.filePath("launch.json"), QJsonDocument(manifest).toJson());
         launches::Registry external({extension.path()});
-        check(external.errors().isEmpty() && external.types().size() == 5,
+        check(external.errors().isEmpty() && external.types().size() == registry.types().size()+1,
               "external run type loaded without Qt ABI");
         auto plugin = command;
         plugin.type = "fixture.launch";

@@ -84,11 +84,17 @@ Registry::Registry(const QStringList &dirs) {
          {"package.json"}},
         {"builtin.python",
          "Python",
-         {field("interpreter", "Interpreter", "file", "python3", true),
+         {field("interpreter", "Interpreter (auto / path)", "file", "auto", true),
           field("targetKind", "Target", "choice", "script", false, {"script", "module"}),
           field("target", "Script / module", "text", {}, true)},
          true,
-         {"*.py"}},
+         {"*.py", "*.pyw"}},
+        {"builtin.shell",
+         "Shell",
+         {field("script", "Script", "file", {}, true),
+          field("interpreter", "Interpreter (auto / path)", "file", "auto", true)},
+         false,
+         {"*.sh", "*.bash", "*.zsh", "*.dash", "*.ksh", "*.fish"}},
         {"builtin.executable",
          "Executable",
          {field("program", "Executable", "file", {}, true),
@@ -158,7 +164,9 @@ Type Registry::type(const QString &id) const {
             return t;
     return {};
 }
-bool Registry::recognizes(const QString &file) const {
+bool Registry::recognizes(const QString &file, const QString &text) const {
+    if (!scriptHeader(file, text).type.isEmpty())
+        return true;
     for (auto t : registered)
         for (auto pattern : t.filenames)
             if (QDir::match(pattern, QFileInfo(file).fileName()))
@@ -188,6 +196,7 @@ Discovery Registry::discover(const QString &file, const QString &text, processes
     Discovery out;
     if (text.size() > 1024 * 1024)
         return out;
+    out = scriptEntries(file, text, token);
     for (auto t : registered) {
         bool matches = false;
         for (auto pattern : t.filenames)
@@ -247,12 +256,27 @@ Plan Registry::resolve(const QString &root, const Config &original, bool debuggi
             return fail("请填写 " + f.label);
     plan.cwd = projectPath(root, c.cwd.isEmpty() ? "." : c.cwd);
     plan.environment = QProcessEnvironment::systemEnvironment();
+    // Pipe-backed Run consoles must also receive Python child-process output promptly.
+    // Keep explicit inherited/configured choices; shell wrappers inherit this default.
+    if ((t.id == "builtin.python" || t.id == "builtin.shell" || t.id == "builtin.command") &&
+        !plan.environment.contains("PYTHONUNBUFFERED"))
+        plan.environment.insert("PYTHONUNBUFFERED", "1");
     for (auto it = c.environment.begin(); it != c.environment.end(); ++it) {
         if (it.key().isEmpty() || it.key().contains('=') || !clean(it.key()) || !it.value().isString() ||
             !clean(it.value().toString()))
             return fail("环境变量无效。");
         plan.environment.insert(it.key(), it.value().toString());
     }
+    auto runtime = [&](const QString &value) {
+        if (QDir::isAbsolutePath(value))
+            return QFileInfo(value).isExecutable() ? value : QString{};
+        if (value.contains('/')) {
+            auto path = projectPath(root, value);
+            return QFileInfo(path).isExecutable() ? path : QString{};
+        }
+        return QStandardPaths::findExecutable(
+            value, plan.environment.value("PATH").split(QDir::listSeparator(), Qt::SkipEmptyParts));
+    };
     auto option = [&](QString key, QString initial = QString{}) {
         return c.options.value(key).toString(initial);
     };
@@ -401,7 +425,10 @@ Plan Registry::resolve(const QString &root, const Config &original, bool debuggi
             const auto app = QCoreApplication::applicationDirPath();
             for (const auto &base : QStringList{app + "/../Resources", app, app + "/.."}) {
                 auto candidate = QDir(base).absoluteFilePath("debug/js-debug/src/dapDebugServer.js");
-                if (QFileInfo(candidate).isFile()) { adapter = candidate; break; }
+                if (QFileInfo(candidate).isFile()) {
+                    adapter = candidate;
+                    break;
+                }
             }
             if (adapter.isEmpty())
                 return fail("安装包缺少 JavaScript 调试器，请重新安装完整版本。");
@@ -409,17 +436,51 @@ Plan Registry::resolve(const QString &root, const Config &original, bool debuggi
             debugEnvironment.insert("PATH", plan.environment.value("PATH"));
             plan.adapterId = "pwa-node";
             plan.debugTransport = "js-debug-tcp";
-            plan.debugArguments = {{"runtimeExecutable", plan.program},
+            plan.debugArguments = {
+                {"runtimeExecutable", plan.program},
                 {"runtimeArgs", QJsonArray::fromStringList(plan.arguments)},
-                {"cwd", plan.cwd}, {"env", debugEnvironment}, {"console", "internalConsole"},
-                {"autoAttachChildProcesses", true}, {"sourceMaps", true},
+                {"cwd", plan.cwd},
+                {"env", debugEnvironment},
+                {"console", "internalConsole"},
+                {"autoAttachChildProcesses", true},
+                {"sourceMaps", true},
                 {"resolveSourceMapLocations", QJsonArray{root + "/**", "!**/node_modules/**"}},
-                {"skipFiles", QJsonArray{"<node_internals>/**"}}, {"stopOnEntry", false}};
+                {"skipFiles", QJsonArray{"<node_internals>/**"}},
+                {"stopOnEntry", false}};
             plan.program = node;
             plan.arguments = {adapter, "0", "127.0.0.1"};
         }
+    } else if (t.id == "builtin.shell") {
+        auto file = projectPath(root, option("script"));
+        QFile source(file);
+        if (!source.open(QIODevice::ReadOnly))
+            return fail("Shell 脚本无法读取。");
+        auto header = scriptHeader(file, QString::fromUtf8(source.readLine(4097)));
+        QStringList command;
+        auto interpreter = option("interpreter", "auto");
+        if (interpreter != "auto")
+            command << interpreter;
+        else {
+            if (!header.error.isEmpty())
+                return fail(header.error);
+            if (!header.command.isEmpty()) {
+                if (header.type != "builtin.shell")
+                    return fail("脚本声明的解释器不是 Shell，请选择对应启动类型或指定 Interpreter。");
+                command = header.command;
+            } else {
+                auto suffix = QFileInfo(file).suffix().toLower();
+                command << (QStringList{"bash", "zsh", "dash", "ksh", "fish"}.contains(suffix)
+                                ? suffix
+                                : QString("sh"));
+            }
+        }
+        auto requested = command.takeFirst();
+        plan.program = runtime(requested);
+        if (plan.program.isEmpty())
+            return fail("找不到 Shell 解释器：" + requested + "；请在运行配置中指定 Interpreter。");
+        plan.arguments = command + QStringList{file} + c.arguments;
     } else if (t.id == "builtin.python") {
-        auto interpreter = option("interpreter", "python3");
+        auto interpreter = option("interpreter", "auto");
         if (!QDir::isAbsolutePath(interpreter) && interpreter.contains('/'))
             interpreter = projectPath(root, interpreter);
         plan.program = interpreter;
@@ -430,17 +491,75 @@ Plan Registry::resolve(const QString &root, const Config &original, bool debuggi
             if (!QFileInfo(target).isFile())
                 return fail("Python 脚本不存在。");
         }
+        QStringList interpreterArguments;
+        if (interpreter == "auto") {
+            ScriptHeader header;
+            if (!module) {
+                QFile file(target);
+                if (!file.open(QIODevice::ReadOnly))
+                    return fail("Python 脚本无法读取。");
+                header = scriptHeader(target, QString::fromUtf8(file.readLine(4097)));
+            }
+            if (!header.error.isEmpty())
+                return fail(header.error);
+#ifdef Q_OS_WIN
+            auto virtualPython = QDir(root).filePath(".venv/Scripts/python.exe");
+#else
+            auto virtualPython = QDir(root).filePath(".venv/bin/python");
+#endif
+            if (QFileInfo(virtualPython).isExecutable())
+                interpreter = virtualPython;
+            else if (!header.command.isEmpty() && header.type == "builtin.python")
+                interpreter = header.command.first();
+            else
+                interpreter = runtime("python3").isEmpty() ? QString("python") : QString("python3");
+            if (header.type == "builtin.python")
+                interpreterArguments = header.command.mid(1);
+        }
+        auto requested = interpreter;
+        interpreter = runtime(interpreter);
+        if (interpreter.isEmpty())
+            return fail("找不到 Python 解释器：" + requested + "；请在运行配置中指定 Interpreter。");
+        plan.program = interpreter;
+        // Running a file places its own directory, rather than the project root, on sys.path.
+        // Preserve user paths and add content/package roots equally for Run and DAP launch.
+        QStringList importPaths;
+        if (plan.environment.contains("PYTHONPATH"))
+            importPaths = plan.environment.value("PYTHONPATH").split(QDir::listSeparator());
+        auto addImportRoot = [&](const QString &path) {
+            auto absolute = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+            if (!importPaths.contains(absolute))
+                importPaths << absolute;
+        };
+        addImportRoot(root);
+        if (!module) {
+            QDir package(QFileInfo(target).absolutePath());
+            bool packaged = false;
+            while (QFileInfo(package.filePath("__init__.py")).isFile()) {
+                packaged = true;
+                if (!package.cdUp())
+                    break;
+            }
+            if (packaged)
+                addImportRoot(package.absolutePath());
+        }
+        plan.environment.insert("PYTHONPATH", importPaths.join(QDir::listSeparator()));
         if (debugging) {
-            plan.arguments = {"-m", "debugpy.adapter"};
+            plan.arguments = interpreterArguments + QStringList{"-m", "debugpy.adapter"};
             plan.adapterId = "python";
+            auto debugEnvironment = c.environment;
+            debugEnvironment["PYTHONPATH"] = plan.environment.value("PYTHONPATH");
             plan.debugArguments = {{module ? "module" : "program", target},
                                    {"python", interpreter},
                                    {"args", QJsonArray::fromStringList(c.arguments)},
                                    {"cwd", plan.cwd},
-                                   {"env", c.environment},
+                                   {"env", debugEnvironment},
                                    {"console", "internalConsole"},
                                    {"stopOnEntry", false}};
+            if (!interpreterArguments.isEmpty())
+                plan.debugArguments["pythonArgs"] = QJsonArray::fromStringList(interpreterArguments);
         } else {
+            plan.arguments = interpreterArguments;
             if (module)
                 plan.arguments << "-m";
             plan.arguments << target;

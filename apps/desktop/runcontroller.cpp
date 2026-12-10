@@ -136,17 +136,13 @@ struct RunController::Impl {
         c.name = QFileInfo(currentFile).fileName();
         if (currentFile.isEmpty())
             return {};
-        if (currentFile.endsWith(".py", Qt::CaseInsensitive)) {
-            c.type = "builtin.python";
-            c.options = {{"interpreter", "python3"}, {"targetKind", "script"}, {"target", currentFile}};
-        } else if (currentFile.endsWith(".sh", Qt::CaseInsensitive)) {
-#ifdef Q_OS_WIN
-            return {};
-#else
-            c.type = "builtin.command";
-            c.options = {{"command", "/bin/sh"}};
-            c.arguments = {currentFile};
-#endif
+        auto type = launches::scriptHeader(currentFile, {}).type;
+        if (type == "builtin.python") {
+            c.type = type;
+            c.options = {{"interpreter", "auto"}, {"targetKind", "script"}, {"target", currentFile}};
+        } else if (type == "builtin.shell") {
+            c.type = type;
+            c.options = {{"interpreter", "auto"}, {"script", currentFile}};
         } else if (QFileInfo(currentFile).isExecutable()) {
             c.type = "builtin.executable";
             c.options = {{"program", currentFile}, {"adapter", "lldb-dap"}};
@@ -257,6 +253,15 @@ void RunController::entry(const launches::Entry &entry, launches::EntryAction ac
     auto matches = [&](const launches::Config &saved) {
         if (saved.type != source.type)
             return false;
+        if (saved.id == source.id)
+            return true;
+        if (source.type == "builtin.python" || source.type == "builtin.shell") {
+            auto key = source.type == "builtin.python" ? QString("target") : QString("script");
+            if (source.type == "builtin.python" && saved.options["targetKind"].toString("script") != "script")
+                return false;
+            return launches::projectPath(impl->root, saved.options[key].toString()) ==
+                   launches::projectPath(impl->root, source.options[key].toString());
+        }
         for (auto it = source.options.begin(); it != source.options.end(); ++it) {
             auto value = saved.options.value(it.key());
             QString kind;

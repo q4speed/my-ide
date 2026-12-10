@@ -1,6 +1,6 @@
 # Simple IDE 交付与构建
 
-当前开发版本：**0.1.48**。这是持续自用验证的桌面应用；实现边界见 [技术架构](ARCHITECTURE.md)，产品行为见 [概要设计](DESIGN.md)。最新版本号以 CMakeLists.txt 为准。
+当前开发版本：**0.1.52**。这是持续自用验证的桌面应用；实现边界见 [技术架构](ARCHITECTURE.md)，产品行为见 [概要设计](DESIGN.md)。最新版本号以 CMakeLists.txt 为准。
 
 ## 当前状态
 
@@ -9,13 +9,13 @@
 | 项目与代码审阅 | 多项目标签、最近项目、活动项目恢复；文件树颜色、展开状态记忆、Git HEAD/手动快照、旧文浮层和内容对比 | 更大真实项目及长时间连续使用验证 |
 | 修改历史与草稿 | 72 小时观察记录、固定版本比较、编码和原子保存、外部变化冲突时保留草稿 | 极端磁盘压力及恢复流程的实机回放 |
 | Git | add 预览、选择文件 commit、分支管理、可选择分支的 push、Git Log、进度和系统消息 | 更多远程认证环境及复杂仓库场景 |
-| 运行与调试 | 多种运行类型、源码运行入口、配置自动保留、同标签 Stop→Start 重启；Python/debugpy、Node/js-debug、可执行文件 DAP | 浏览器调试、Attach 和远程目标 |
+| 运行与调试 | 多种运行类型、npm/Python/Shell 源码运行入口、配置自动保留、同标签 Stop→Start 重启；Python/debugpy、Node/js-debug、可执行文件 DAP | 浏览器调试、Attach 和远程目标 |
 | 交互终端 | 原生 PTY/ConPTY 与 libvterm；macOS 已验证 Ctrl+C、方向键、中文、备用屏幕、尺寸变化及进程清理 | Windows ConPTY 原生交互验收、更多交互程序兼容性 |
 | 阅读与布局 | Markdown 编辑/预览/对比、原生阅读排版；双击标签最大化；工具面板像素尺寸与内容对比比例分别记忆；主窗口大小位置恢复 | Markdown 代码块语法着色、引用装饰线及大图自适应 |
 | 语言与扩展 | 内置高亮、命令插件、语言包及第三方启动类型；JSON 契约与示例 | 完整 TextMate 兼容、LSP 补全/跳转、自定义预览器 |
 | 安装与分发 | Apple Silicon 应用与 DMG 本地打包、签名检查；Windows x64 手动构建工作流和安装器配方 | Windows 原生构建/安装/升级、干净 macOS 安装、正式签名与公证 |
 
-0.1.48 最近一次 macOS Release 回归 **48/48 通过**；相关 Markdown 排版、滚动与编辑器测试的 ASan/UBSan 检查通过，原生窗口检查覆盖实际排版及持续滚动/缩放。sanitizer 使用立即失败设置，Qt 环境关闭 leak detection，不能据此宣称无泄漏。macOS 检查不替代 Windows 原生验收。
+0.1.49 macOS Release 全量回归 **49/49 通过**；相关启动扩展、源码图标及脚本执行测试的 ASan/UBSan 检查通过，原生窗口检查包括排版、滚动与启动入口交互。sanitizer 使用立即失败设置，Qt 环境关闭 leak detection，不能据此宣称无泄漏。macOS 检查不替代 Windows 原生验收。
 
 ## macOS 本地构建与启动
 
@@ -57,3 +57,9 @@ IDE_BENCHMARK=1 ./tools/check.sh
 [Windows 工作流](.github/workflows/windows.yml) 仅通过 GitHub Actions 的手动入口触发，commit/push 不会自动运行。工作流安装 UCRT64 的 Qt、QScintilla、SQLite 和工具链，执行构建与测试，再使用 Inno Setup 生成 x64 EXE；版本来自 CMake。
 
 当前没有 Windows 原生构建和安装验收证据，因此不能标记为已完成双平台发布。发布前须补齐 Windows 实机安装/升级/终端检查、干净 macOS 安装，以及正式签名、公证和许可证核对。GPL-3.0-only 源码、构建步骤与相应第三方许可证应与发布版本对应。
+
+0.1.50 调整 Run 正文输入和工具栏搜索：相关运行、调试、重启、源码入口与链接回归 6/6 通过；控制台交互与链接测试的 ASan/UBSan 检查通过。输入草稿随输出刷新保留，历史日志不可编辑；原生窗口验证输入法与工具栏布局。
+
+0.1.51 修复通过 Shell 启动 Python 服务时启动信息被管道缓冲的问题：内置启动类型传递 Python 无缓冲环境默认值，保留显式覆盖。相关 6/6 回归通过，新增测试确认服务仍在运行时，Run 正文已收到启动信息。
+
+0.1.52 修复直接运行 Python 包内入口时缺少项目导入路径的问题：保留已有 PYTHONPATH，补充项目及普通包根目录，并与 Debug 的目标环境保持一致。相关 6/6 回归通过，含自定义工作目录、额外导入路径、src 包入口 Run 与真实断点 Debug；实际 wiki-star/server.py --help 导入验证通过，未启动项目服务。
