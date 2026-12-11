@@ -89,6 +89,7 @@ void ProjectWindow::history(bool file, const QString &explicitPath) {
 }
 
 void ProjectWindow::applyExtensions(bool force) {
+    if(codeNavigation)codeNavigation->stop();
     rebuildExtensions(force);
     if (runController) runController->refreshProviders();
     for (int i = 0; i < tabs->count(); ++i)

@@ -13,7 +13,7 @@
 
 高亮结果是带 scope 的文本范围。宿主按 scope 前缀映射语义主题（例如 keyword、string、comment、constant.numeric），未知项继承最近可识别的上层样式。当前文档与旧文分别保存逐行解析状态，并共享同一份语法与主题。后台着色按版本提交结果，限制语法规模、嵌套深度与匹配开销；超限时保留正文可读并给出诊断。
 
-加载高亮包只注册文件识别与着色规则，不会同时安装补全、跳转或调试能力。当前运行与 DAP 调试通过独立的 [启动类型扩展](LAUNCH_PROVIDERS.md) 提供；LSP 补全与跳转属于后续扩展。
+高亮包不会自动安装语言服务。通过可选 languageServer 声明可接入统一的定义/类型导航，当前默认适配 C/C++、Python；补全与引用查找仍为后续能力。运行与 DAP 调试通过独立的 [启动类型扩展](LAUNCH_PROVIDERS.md) 提供。
 
 当前不支持 captures、beginCaptures、endCaptures、while、applyEndPatternLast、未声明的 grammar 引用或无终止的循环 include；清单/语法各限 256 KiB、规则数 512、嵌套 64 层。内置 lexer ID 为 cpp、python、java、javascript、bash、sql、html、css、json、yaml、xml、markdown、cmake；keywordSets 使用组编号 0–8。自定义语法逐行缓存，在工作线程解析，旧修订结果不应用到新正文。超长行、大文件或解析预算超限时退化为可读纯文本并在系统消息报告。
 
@@ -45,3 +45,7 @@ Vue 提供 HTML 标签、属性、v- / : / @ / # 指令和 `{{ ... }}` 表达式
 ## 扩展管理
 
 通过“扩展 → 扩展管理”添加本地目录、启用/禁用、重新加载或移除注册。名称与可选版本由清单的 `name`、`version` 提供；加载错误和生效来源在管理窗口查看。统一行为与状态持久化约定见 [扩展管理与本地注册](PLUGINS.md#扩展管理与本地注册)。
+
+## 可选语言服务
+
+可在清单顶层增加 `languageServer`，声明 program、arguments、languageId、initializationOptions 和 settings，接入统一定义/类型导航；它不改变原有 syntax 的必填或解析规则，旧语言包无需修改。当前默认适配与验证范围为 C/C++、Python，详细协议和后续语言分期见 [代码导航](NAVIGATION.md)。

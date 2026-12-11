@@ -5,6 +5,7 @@
 #include "asynctasks.h"
 #include "backgroundwait.h"
 #include "console.h"
+#include "codenavigation.h"
 #include "runcontroller.h"
 #include "documentservice.h"
 #include "draft.h"
@@ -104,6 +105,8 @@ class ProjectWindow : public QMainWindow {
     SearchPanel *searchPanel;
     Console *console;
     RunController* runController=nullptr;
+    CodeNavigation *codeNavigation=nullptr;
+    void openNavigationTarget(navigation::Location);
     QMenu *extensions;
     QWidget *markdownActions;
     QButtonGroup *markdownModeGroup;

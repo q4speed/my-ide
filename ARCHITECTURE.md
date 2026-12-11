@@ -118,3 +118,5 @@ Vue 使用随 `ide_languages` 静态资源打包的描述式语言包；`embedde
 `ide_extension_state` 是仅依赖 Qt Core 的头文件接口，供语言和命令注册模块读取统一的启停偏好。它不依赖 Widgets、不执行扩展，也不改变既有目录注册键；架构检查明确约束这个依赖。语言注册表支持按内置 ID 禁用，语言/命令注册表先剔除已禁用目录再尝试事务重载；运行注册表也在保留旧版本前剔除已禁用提供者，避免错误回退让已禁用扩展复活。
 
 `apps/desktop/extensionmanager.*` 负责扩展清单列表、来源/版本/错误展示和本地注册编排，复用现有注册器验证而不另造插件执行器。`ProjectWindow::applyExtensions` 统一刷新菜单、运行提供者、普通编辑页及历史预览；全局修订使其他项目切回时应用变更。列表列宽和详情分隔条接入 layoutstate，界面沿用统一主题。
+
+`ide_navigation` 只依赖进程监管、语言注册与 Qt Core，负责受限 LSP 消息、文档版本同步、取消、URI/位置解析和轻量本地链接。`apps/desktop/codenavigation.*` 提供修饰键点击、可见提示、目标选择、项目导航历史及服务设置；ProjectWindow 负责页面装配与外部依赖只读打开。服务策略、当前语言范围和后续分期见 [代码导航](NAVIGATION.md)。

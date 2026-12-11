@@ -7,6 +7,7 @@ struct Definition {
     QStringList extensions, filenames;
     QMap<int, QStringList> keywords;
     std::shared_ptr<const syntax::Grammar> grammar;
+    QJsonObject languageServer;
 };
 class Registry {
     QList<Definition> custom;
@@ -18,6 +19,7 @@ class Registry {
   public:
     QStringList reload(const QStringList &, bool force = false);
     Definition match(const QString &) const;
+    QList<Definition> definitions() const;
     void setDisabledBuiltins(const QStringList &);
     void retainDirectories(const QStringList &);
     quint64 generation() const { return version; }

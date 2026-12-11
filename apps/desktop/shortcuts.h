@@ -31,7 +31,7 @@ inline QList<QAction*> commands(QWidget* window) {
         if(action->property("commandId").isValid())result<<action;
     std::stable_sort(result.begin(),result.end(),[](auto a,auto b){
         auto left=a->property("commandGroup").toString(),right=b->property("commandGroup").toString();
-        const QStringList order{"文件","编辑","编辑器","视图","审阅","Git","运行","扩展","光标与选区"};
+        const QStringList order{"文件","编辑","编辑器","视图","导航","审阅","Git","运行","扩展","光标与选区"};
         return left==right?a->text()<b->text():order.indexOf(left)<order.indexOf(right);
     });
     return result;

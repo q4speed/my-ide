@@ -28,6 +28,7 @@ void ProjectWindow::stopProject() {
     scanCancellation->store(true);
     extensionTasks->cancelAll();
     console->stopAll();
+    codeNavigation->stop();
 }
 
 void ProjectWindow::setSessionActive(bool active, const QStringList &opened) {
@@ -36,6 +37,7 @@ void ProjectWindow::setSessionActive(bool active, const QStringList &opened) {
     setProperty("sessionActive", active);
     poll.setInterval(active ? 2000 : 10000);
     if (!active) {
+        codeNavigation->stop();
         for (auto dialog : findChildren<QDialog *>())
             if (dialog->isVisible() && !dialog->isModal())
                 dialog->hide();
@@ -134,6 +136,7 @@ void ProjectWindow::open(const QString &path) {
             open(rel);
     };
     e->load(ws->root + "/" + path, decoded.text, deleted || !decoded.format.utf8);
+    if (!deleted && decoded.format.utf8) codeNavigation->attach(e,QDir::cleanPath(abs));
     tabs->setCurrentIndex(tabs->addTab(e, projectIcon(path, false), QFileInfo(path).fileName()));
     e->applyShortcuts();
     tabs->setTabToolTip(tabs->indexOf(e), path);
@@ -217,6 +220,10 @@ void ProjectWindow::updateMode() {
         return;
     updateGitActions();
     auto e = active();
+    for(const auto &id:{QString("navigation.definition"),QString("navigation.typeDefinition")})
+        if(auto action=command(id))action->setEnabled(e&&!e->property("navigationPath").toString().isEmpty());
+    if(auto action=command("navigation.back"))action->setEnabled(codeNavigation->canBack());
+    if(auto action=command("navigation.forward"))action->setEnabled(codeNavigation->canForward());
     runController->setCurrentFile(e&&docs.contains(e)?QDir(ws->root).filePath(docs[e].path):QString{});
     markdownActions->setVisible(e && e->isMarkdown());
     if (e && e->isMarkdown())
@@ -230,7 +237,8 @@ void ProjectWindow::updateMode() {
         action->setVisible(usable);
     }
     if (e && !docs.contains(e)) {
-        mode->setText("  最近修改 · 只读");
+        auto dependency=e->property("navigationPath").toString();
+        mode->setText(dependency.isEmpty()?QString("  最近修改 · 只读"):"  依赖文件 · 只读   /   "+dependency);
         return;
     }
     QString base = e && docs.value(e).compareGit           ? "Git HEAD · " + snapshot.gitHead.left(8)
@@ -406,4 +414,25 @@ void ProjectWindow::reloadDocument(Editor *editor, bool baselineChanged) {
         auto decoded = documents::decode(disk.bytes);
         return Read{std::move(disk), std::move(decoded)};
     }));
+}
+
+void ProjectWindow::openNavigationTarget(navigation::Location location) {
+    const auto path=QDir::cleanPath(location.path);
+    if(!QFileInfo(path).isFile()){message("跳转目标已不存在："+path);return;}
+    Editor *target=nullptr;
+    for(int i=0;i<tabs->count();++i){auto editor=static_cast<Editor *>(tabs->widget(i));if(editor->property("navigationPath").toString()==path){target=editor;break;}}
+    if(!target){
+        auto relative=QDir(ws->root).relativeFilePath(path);
+        if(!relative.startsWith("../")&&!QDir::isAbsolutePath(relative)){open(relative);if(active()&&active()->property("navigationPath").toString()==path)target=active();}
+        else {
+            if(QFileInfo(path).size()>2*1024*1024){message("项目外部文件超过 2 MiB，暂不打开。");return;}
+            auto disk=background::wait(this,"正在打开依赖文件…",[path](processes::Cancellation){return documents::read(path);});
+            if(!disk.error.isEmpty()||disk.bytes.contains('\0')){message(disk.error.isEmpty()?"目标不是可预览的文本文件。":disk.error);return;}
+            auto decoded=documents::decode(disk.bytes);target=new Editor;target->load(path,decoded.text,true);
+            codeNavigation->attach(target,path);int index=tabs->addTab(target,projectIcon(path,false),QFileInfo(path).fileName()+" · 只读");tabs->setTabToolTip(index,path);
+        }
+    }
+    if(!target)return;tabs->setCurrentWidget(target);
+    auto view=target->code;int line=qBound(0,location.line,view->lines()-1);auto text=view->text(line);int pos=view->SendScintilla(QsciScintilla::SCI_POSITIONFROMLINE,line)+text.left(qMax(0,location.column)).toUtf8().size();
+    view->SendScintilla(QsciScintilla::SCI_GOTOPOS,pos);view->ensureLineVisible(line);view->setFocus();updateMode();
 }

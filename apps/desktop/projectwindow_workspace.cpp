@@ -167,6 +167,7 @@ void ProjectWindow::openRoot(const QString &requested) {
     scanCancellation = std::make_shared<std::atomic_bool>(false);
     ws = std::make_shared<Workspace>(root);
     runController->setProject(root);
+    codeNavigation->setProject(root);
     QSettings().setValue("workspace", ws->root);
     recentprojects::remember(ws->root);
     setWindowTitle(QFileInfo(root).fileName() + " — Sample IDE");
@@ -203,6 +204,7 @@ void ProjectWindow::scan(bool urgent) {
         auto oldGitHead = snapshot.gitHead;
         auto previousRevisions = std::move(snapshot.revisions);
         snapshot = std::move(next);
+        codeNavigation->filesChanged(previousRevisions,snapshot.revisions);
         if (oldGitHead != snapshot.gitHead && console->isVisible())
             console->refreshGitLog();
         auto branch = snapshot.branch;

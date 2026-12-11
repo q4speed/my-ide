@@ -6,6 +6,9 @@
 ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     : QMainWindow(parent, parent ? Qt::Widget : Qt::Window) {
     extensionTasks = new AsyncTasks(this);
+    codeNavigation = new CodeNavigation(this);
+    codeNavigation->feedback = [this](QString text) { message(text); };
+    codeNavigation->openTarget = [this](navigation::Location location) { openNavigationTarget(location); };
     setProperty("commandScope", true);
     if (parent)
         menuBar()->setNativeMenuBar(false);
@@ -23,6 +26,19 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
     auto fileMenu = menuBar()->addMenu("文件");
     auto editMenu = menuBar()->addMenu("编辑");
     auto viewMenu = menuBar()->addMenu("视图");
+    auto navigationMenu = menuBar()->addMenu("导航");
+    auto definition = navigationMenu->addAction("转到定义", QKeySequence(Qt::Key_F12), this, [this] { codeNavigation->go(active()); });
+    auto typeDefinition = navigationMenu->addAction("转到类型定义", QKeySequence("Ctrl+Shift+F12"), this, [this] { codeNavigation->go(active(),true); });
+    navigationMenu->addSeparator();
+    auto back = navigationMenu->addAction("返回上一位置", QKeySequence(QKeySequence::Back), this, [this] { codeNavigation->back(active()); });
+    auto forward = navigationMenu->addAction("前进到下一位置", QKeySequence(QKeySequence::Forward), this, [this] { codeNavigation->forward(active()); });
+    navigationMenu->addSeparator();
+    auto serviceSettings = navigationMenu->addAction("语言服务…", this, [this] { codeNavigation->configure(); });
+    shortcuts::bind(definition,"navigation.definition","导航");
+    shortcuts::bind(typeDefinition,"navigation.typeDefinition","导航");
+    shortcuts::bind(back,"navigation.back","导航");
+    shortcuts::bind(forward,"navigation.forward","导航");
+    shortcuts::bind(serviceSettings,"navigation.services","导航");
     auto reviewMenu = menuBar()->addMenu("审阅");
     auto gitMenu = menuBar()->addMenu("Git");
     auto runMenu = menuBar()->addMenu("运行");
@@ -373,6 +389,13 @@ ProjectWindow::ProjectWindow(const QString &root, QWidget *parent)
 
     auto editorTabs = new EditorTabs;
     tabs = editorTabs;
+    connect(tabs,&QTabWidget::currentChanged,this,[this]{
+        codeNavigation->cancelRequests();
+        QPointer<Editor> editor = active();
+        QTimer::singleShot(600, this, [this,editor]{
+            if(editor && editor == active() && isVisible()) codeNavigation->prepare(editor);
+        });
+    });
     editorTabs->confirmClose = [this](QWidget *page) { return confirm(static_cast<Editor *>(page)); };
     editorTabs->isModified = [](QWidget *page) { return static_cast<Editor *>(page)->code->isModified(); };
     editorTabs->release = [this](QWidget *page) {

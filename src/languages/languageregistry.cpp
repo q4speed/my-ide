@@ -63,28 +63,34 @@ Definition vue() {
     return definition;
 }
 QList<Definition> builtins() {
-    return {
-        vue(),
-        {"cpp", "C/C++", "cpp", {}, {".c", ".h", ".cpp", ".hpp", ".cc", ".cxx", ".go", ".rs"}, {}, {}, {}},
-        {"python", "Python", "python", {}, {".py"}, {}, {}, {}},
-        {"java", "Java", "java", {}, {".java"}, {}, {}, {}},
-        {"javascript",
-         "JavaScript/TypeScript",
-         "javascript",
-         {},
-         {".js", ".ts", ".tsx", ".jsx", ".mjs"},
-         {},
-         {},
-         {}},
-        {"bash", "Shell", "bash", {}, {".sh", ".bash", ".zsh"}, {}, {}, {}},
-        {"sql", "SQL", "sql", {}, {".sql"}, {}, {}, {}},
-        {"html", "HTML", "html", {}, {".html", ".htm"}, {}, {}, {}},
-        {"css", "CSS", "css", {}, {".css"}, {}, {}, {}},
-        {"json", "JSON", "json", {}, {".json"}, {}, {}, {}},
-        {"yaml", "YAML", "yaml", {}, {".yaml", ".yml"}, {}, {}, {}},
-        {"xml", "XML", "xml", {}, {".xml"}, {}, {}, {}},
-        {"markdown", "Markdown", "markdown", {}, {".md", ".markdown", ".mdown"}, {}, {}, {}},
-        {"cmake", "CMake", "cmake", {}, {".cmake"}, {"CMakeLists.txt"}, {}, {}}};
+    return {vue(),
+            {"cpp",
+             "C/C++",
+             "cpp",
+             {},
+             {".c", ".h", ".cpp", ".hpp", ".hh", ".hxx", ".cc", ".cxx", ".go", ".rs"},
+             {},
+             {},
+             {}},
+            {"python", "Python", "python", {}, {".py", ".pyw", ".pyi"}, {}, {}, {}},
+            {"java", "Java", "java", {}, {".java"}, {}, {}, {}},
+            {"javascript",
+             "JavaScript/TypeScript",
+             "javascript",
+             {},
+             {".js", ".ts", ".tsx", ".jsx", ".mjs"},
+             {},
+             {},
+             {}},
+            {"bash", "Shell", "bash", {}, {".sh", ".bash", ".zsh"}, {}, {}, {}},
+            {"sql", "SQL", "sql", {}, {".sql"}, {}, {}, {}},
+            {"html", "HTML", "html", {}, {".html", ".htm"}, {}, {}, {}},
+            {"css", "CSS", "css", {}, {".css"}, {}, {}, {}},
+            {"json", "JSON", "json", {}, {".json"}, {}, {}, {}},
+            {"yaml", "YAML", "yaml", {}, {".yaml", ".yml"}, {}, {}, {}},
+            {"xml", "XML", "xml", {}, {".xml"}, {}, {}, {}},
+            {"markdown", "Markdown", "markdown", {}, {".md", ".markdown", ".mdown"}, {}, {}, {}},
+            {"cmake", "CMake", "cmake", {}, {".cmake"}, {"CMakeLists.txt"}, {}, {}}};
 }
 } // namespace
 QStringList Registry::reload(const QStringList &directories, bool force) {
@@ -98,7 +104,7 @@ QStringList Registry::reload(const QStringList &directories, bool force) {
     for (const auto &directory : directories) {
         QString error;
         auto root = QFileInfo(directory).canonicalFilePath();
-        auto manifest = json(directory + "/language.json", error);
+        const auto manifest = json(directory + "/language.json", error);
         Definition item;
         item.source = directory;
         item.id = manifest["id"].toString();
@@ -116,6 +122,19 @@ QStringList Registry::reload(const QStringList &directories, bool force) {
         for (const auto &extension : item.extensions)
             if (!extension.startsWith('.') || extension.contains('/') || extension.size() > 64)
                 error = "无效语言后缀：" + extension;
+        item.languageServer = manifest["languageServer"].toObject();
+        if (manifest.contains("languageServer") &&
+            (!manifest["languageServer"].isObject() || item.languageServer["program"].toString().isEmpty() ||
+             !item.languageServer["arguments"].isArray()))
+            error = "languageServer 需要 program 与 arguments 数组。";
+        if (item.languageServer.contains("arguments")) {
+            auto arguments = item.languageServer["arguments"].toArray();
+            if (arguments.size() > 64)
+                error = "languageServer 参数超过 64 项。";
+            for (auto argument : arguments)
+                if (!argument.isString())
+                    error = "languageServer 参数必须是字符串。";
+        }
         auto spec = manifest["syntax"].toObject();
         if (spec.contains("regexEngine") && spec["regexEngine"].toString() != "qt")
             error = "当前仅支持 Qt 正则表达式语法。";
@@ -152,9 +171,15 @@ QStringList Registry::reload(const QStringList &directories, bool force) {
     }
     return errors;
 }
-Definition Registry::match(const QString &path) const {
+QList<Definition> Registry::definitions() const {
     auto all = custom;
-    for (const auto &item : builtins()) if (!disabledBuiltins.contains(item.id)) all << item;
+    for (const auto &item : builtins())
+        if (!disabledBuiltins.contains(item.id))
+            all << item;
+    return all;
+}
+Definition Registry::match(const QString &path) const {
+    auto all = definitions();
     auto filename = QFileInfo(path).fileName();
     for (const auto &item : all)
         if (item.filenames.contains(filename))
@@ -171,14 +196,16 @@ Definition Registry::match(const QString &path) const {
 }
 QList<Definition> builtinDefinitions() { return builtins(); }
 void Registry::setDisabledBuiltins(const QStringList &ids) {
-    if (disabledBuiltins == ids) return;
+    if (disabledBuiltins == ids)
+        return;
     disabledBuiltins = ids;
     ++version;
 }
 void Registry::retainDirectories(const QStringList &directories) {
     auto before = custom.size();
     custom.removeIf([&](const Definition &item) { return !directories.contains(item.source); });
-    if (before != custom.size()) ++version;
+    if (before != custom.size())
+        ++version;
 }
 Registry &registry() {
     static Registry value;

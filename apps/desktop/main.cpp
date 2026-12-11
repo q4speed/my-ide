@@ -5,6 +5,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName("SampleIDE");
     QCoreApplication::setApplicationName("Sample IDE");
+    QCoreApplication::setApplicationVersion(IDE_VERSION);
     gitui::applyStyle(app);
     appearance::applyUiFont();
     QString root = ProjectHost::startupProject(argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{});
