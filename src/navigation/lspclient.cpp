@@ -34,7 +34,7 @@ Client::Client(Server value, QString directory, QObject *parent)
     idle.setSingleShot(true);
     idle.setInterval(120000);
     connect(&deadline, &QTimer::timeout, this, [this] {
-        if (initialized) {
+        if (initialized && !setupId) {
             if (requestId)
                 notify("$/cancelRequest", {{"id", requestId}});
             finish({{}, "查找超时；语言服务可能仍在准备索引，可以稍后重试。"});
@@ -189,6 +189,17 @@ void Client::receive(const QJsonObject message) {
         return;
     }
     int id = message["id"].toInt(-1);
+    if (setupId && id == setupId) {
+        setupId = 0;
+        if (message.contains("error")) {
+            fail("语言服务项目配置失败：" + message["error"].toObject()["message"].toString());
+            return;
+        }
+        if (!queued)
+            deadline.stop();
+        flush();
+        return;
+    }
     if (id == initializeId && !initialized) {
         if (message.contains("error")) {
             fail(message["error"].toObject()["message"].toString());
@@ -208,11 +219,20 @@ void Client::receive(const QJsonObject message) {
         definition = caps["definitionProvider"].toBool() || caps["definitionProvider"].isObject();
         typeDefinition = caps["typeDefinitionProvider"].toBool() || caps["typeDefinitionProvider"].isObject();
         initialized = true;
-        if (!queued)
-            deadline.stop();
         notify("initialized");
         notify("workspace/didChangeConfiguration", {{"settings", server.settings}});
-        flush();
+        if (!server.setupCommand.isEmpty()) {
+            setupId = ++nextId;
+            send({{"jsonrpc", "2.0"},
+                  {"id", setupId},
+                  {"method", "workspace/executeCommand"},
+                  {"params", server.setupCommand}});
+            deadline.start(20000);
+        } else {
+            if (!queued)
+                deadline.stop();
+            flush();
+        }
         return;
     }
     if (id == requestId && completion) {
@@ -276,6 +296,12 @@ void Client::closeDocument(const QString &file) {
     documents.remove(file);
     refreshVersions.remove(file);
 }
+bool Client::restartRequired(const QHash<QString, int> &changes) const {
+    for (const auto &path : server.restartOnChange)
+        if (changes.contains(path))
+            return true;
+    return false;
+}
 void Client::filesChanged(const QHash<QString, int> &changes) {
     for (auto it = changes.begin(); it != changes.end(); ++it)
         if (it.value() >= 1 && it.value() <= 3 && pendingFiles.size() < 1024)
@@ -297,6 +323,10 @@ void Client::filesChanged(const QHash<QString, int> &changes) {
     }
 }
 void Client::query(QString file, int line, int column, bool type, std::function<void(Reply)> callback) {
+    if (!server.configurationError.isEmpty()) {
+        callback({{}, server.configurationError});
+        return;
+    }
     if (stopping && running()) {
         callback({{}, "语言服务正在停止，请稍后重试。"});
         return;
@@ -313,8 +343,10 @@ void Client::query(QString file, int line, int column, bool type, std::function<
     prepare();
 }
 void Client::prepare() {
+    if (!server.configurationError.isEmpty() || (stopping && running()))
+        return;
     idle.start();
-    if (!initialized && !deadline.isActive())
+    if ((!initialized || setupId) && !deadline.isActive())
         deadline.start(20000);
     if (!running()) {
         if (process->state() != QProcess::NotRunning) {
@@ -324,7 +356,7 @@ void Client::prepare() {
         deadline.start(20000);
         stopping = false;
         initialized = false;
-        initializeId = 0;
+        initializeId = setupId = 0;
         buffer.clear();
         errors.clear();
         for (auto &doc : documents)
@@ -335,7 +367,7 @@ void Client::prepare() {
         flush();
 }
 void Client::flush() {
-    if (!initialized)
+    if (!initialized || setupId)
         return;
     const auto files = documents.keys();
     for (const auto &file : files)

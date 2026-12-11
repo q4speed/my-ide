@@ -1,10 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "navigation.h"
 #include "languageregistry.h"
+#include "webservice.h"
 namespace navigation {
 QList<Profile> builtinProfiles() {
     return {{"cpp", "C / C++", "cpp", "clangd", {"--background-index", "--clang-tidy=false", "-j=2"}, {}, {}},
-            {"python", "Python", "python", "pyright-langserver", {"--stdio"}, {}, {}}};
+            {"python", "Python", "python", "pyright-langserver", {"--stdio"}, {}, {}},
+            {"javascript",
+             "JS / TS / Vue",
+             "javascript",
+             "typescript-language-server",
+             {"--stdio"},
+             {{"disableAutomaticTypingAcquisition", true},
+              {"maxTsServerMemory", 1024},
+              {"tsserver", QJsonObject{{"useSyntaxServer", "never"}, {"logVerbosity", "off"}}}},
+             {}}};
 }
 Profile profile(QString path) {
     auto definition = languages::registry().match(path);
@@ -27,13 +37,23 @@ Profile profile(QString path) {
     }
     auto extension = QFileInfo(path).suffix().toLower();
     for (const auto &result : builtinProfiles())
-        if (definition.id == result.id) {
+        if (definition.id == result.id || (definition.id == "vue" && result.id == "javascript")) {
             if (result.id == "cpp" &&
                 !QStringList{"c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx"}.contains(extension))
                 return {};
             auto copy = result;
             if (extension == "c")
                 copy.language = "c";
+            if (result.id == "javascript") {
+                if (definition.id == "vue")
+                    copy.language = "vue";
+                else if (QStringList{"ts", "mts", "cts"}.contains(extension))
+                    copy.language = "typescript";
+                else if (extension == "tsx")
+                    copy.language = "typescriptreact";
+                else if (extension == "jsx")
+                    copy.language = "javascriptreact";
+            }
             return copy;
         }
     return {};
@@ -93,6 +113,8 @@ Server server(const Profile &profile, const QString &root) {
         python["analysis"] = analysis;
         server.settings["python"] = python;
     }
+    if (server.id == "javascript")
+        configureWebService(server, root);
     for (auto &argument : server.arguments)
         argument.replace("${projectRoot}", root);
     return server;

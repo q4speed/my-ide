@@ -1,6 +1,6 @@
 # Simple IDE 交付与构建
 
-当前开发版本：**0.1.59**。这是持续自用验证的桌面应用；实现边界见 [技术架构](ARCHITECTURE.md)，产品行为见 [概要设计](DESIGN.md)。最新版本号以 CMakeLists.txt 为准。
+当前开发版本：**0.1.60**。这是持续自用验证的桌面应用；实现边界见 [技术架构](ARCHITECTURE.md)，产品行为见 [概要设计](DESIGN.md)。最新版本号以 CMakeLists.txt 为准。
 
 ## 当前状态
 
@@ -13,7 +13,7 @@
 | 交互终端 | 原生 PTY/ConPTY 与 libvterm；macOS 已验证 Ctrl+C、方向键、中文、备用屏幕、尺寸变化及进程清理 | Windows ConPTY 原生交互验收、更多交互程序兼容性 |
 | 阅读与布局 | Markdown 编辑/预览/对比、原生阅读排版；双击标签最大化；工具面板像素尺寸与内容对比比例分别记忆；主窗口大小位置恢复 | Markdown 代码块语法着色、引用装饰线及大图自适应 |
 | 语言与扩展 | 内置高亮、命令插件、语言包及第三方启动类型；JSON 契约与示例 | 完整 TextMate 兼容、LSP 补全、自定义预览器 |
-| 代码导航 | C/C++、Python 定义/类型定位，Cmd/Ctrl 点击、前进/返回、本地文件链接、服务设置 | JS/TS/Vue 等默认语义服务按 NAVIGATION.md 分批接入 |
+| 代码导航 | C/C++、Python、JS/TS/Vue 定义/类型定位，Vue 模板组件、项目别名、Cmd/Ctrl 点击与前进/返回 | 其余语言的默认语义服务按 NAVIGATION.md 分批接入 |
 | 安装与分发 | Apple Silicon 应用与 DMG 本地打包、签名检查；Windows x64 手动构建工作流和安装器配方 | Windows 原生构建/安装/升级、干净 macOS 安装、正式签名与公证 |
 
 0.1.49 macOS Release 全量回归 **49/49 通过**；相关启动扩展、源码图标及脚本执行测试的 ASan/UBSan 检查通过，原生窗口检查包括排版、滚动与启动入口交互。sanitizer 使用立即失败设置，Qt 环境关闭 leak detection，不能据此宣称无泄漏。macOS 检查不替代 Windows 原生验收。
@@ -80,3 +80,7 @@ IDE_BENCHMARK=1 ./tools/check.sh
 0.1.58 完善修饰键悬停反馈：已解析目标显示蓝色文字、下划线及手形光标，松键、移出或切换窗口后恢复语法配色；覆盖先按键后移入、先定位后按键，以及异步查到后点击不重复请求。
 
 0.1.59 将 Command/Ctrl 悬停样式与解析结果解耦：文字立即变蓝并加下划线，未知语言也有同样反馈；后台预取仍保留，点击再按实际结果定位。
+
+0.1.60 接入 JS/TS/Vue，共用 TypeScript Language Server 与官方 Vue 插件，覆盖脚本、模板组件、类型、混合草稿以及配置和 Vite 静态别名。语言工具已安装在本机独立用户目录，不进入项目依赖或应用包；本机 Node 使用绝对路径配置，避免 GUI 启动时 PATH 缺少 nvm 的问题。现有 frontend 项目只读实测：useStore 定义与 @/i18n 导入均正确，冷启动约 1853 ms，下一次定位约 1 ms，不代表所有项目的响应保证。
+
+本版完整回归 58/58 通过；C/C++、Python 和 Web 导航的 ASan/UBSan 检查 6/6 通过，macOS 原生混合草稿跳转与设置界面已验证。同时修复应用级悬停监听在编辑器派生类型销毁后仍访问其接口的问题。Windows 共享实现，原生安装与服务实测仍待 Windows 环境验证。

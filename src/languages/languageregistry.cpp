@@ -78,7 +78,7 @@ QList<Definition> builtins() {
              "JavaScript/TypeScript",
              "javascript",
              {},
-             {".js", ".ts", ".tsx", ".jsx", ".mjs"},
+             {".js", ".ts", ".tsx", ".jsx", ".mjs", ".cjs", ".mts", ".cts"},
              {},
              {},
              {}},

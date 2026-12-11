@@ -14,6 +14,9 @@ struct Server {
     QJsonObject initialization, settings;
     QJsonObject dependencyChangeOptions;
     bool waitForRefreshDiagnostics = false;
+    QString configurationError;
+    QJsonObject setupCommand;
+    QStringList restartOnChange;
 };
 struct Reply {
     QList<Location> locations;
@@ -24,7 +27,7 @@ class Client final : public QObject {
     Server server;
     QString root;
     QByteArray buffer, errors;
-    int nextId = 0, initializeId = 0, requestId = 0, syncKind = 0, shutdownId = 0;
+    int nextId = 0, initializeId = 0, requestId = 0, syncKind = 0, shutdownId = 0, setupId = 0;
     bool initialized = false, stopping = false, definition = false, typeDefinition = false;
     QTimer deadline, idle;
     struct Document {
@@ -58,6 +61,7 @@ class Client final : public QObject {
     void prepare();
     void closeDocument(const QString &file);
     void filesChanged(const QHash<QString, int> &changes);
+    bool restartRequired(const QHash<QString, int> &changes) const;
     void query(QString file, int line, int column, bool type, std::function<void(Reply)>);
     void cancel();
     void stop();

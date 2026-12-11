@@ -8,6 +8,7 @@ namespace {
 constexpr int linkIndicator = 21, linkTextIndicator = 22;
 class Gesture final : public QObject {
     QsciScintilla *view;
+    QPointer<QObject> observed;
     QTimer debounce;
     QPoint mouse;
     bool consumed = false, commandHeld = false;
@@ -45,7 +46,7 @@ class Gesture final : public QObject {
   public:
     std::function<void(int, bool, int, int)> query;
     std::function<void()> canceled, prepare;
-    explicit Gesture(QsciScintilla *editor) : QObject(editor), view(editor) {
+    explicit Gesture(QsciScintilla *editor) : QObject(editor), view(editor), observed(editor) {
         setObjectName("codeNavigationGesture");
         view->setMouseTracking(true);
         view->viewport()->setMouseTracking(true);
@@ -88,6 +89,10 @@ class Gesture final : public QObject {
         }
     }
     bool eventFilter(QObject *object, QEvent *event) override {
+        // Application filters also run while the parent is losing its derived vtable.
+        // QPointer alone clears later, in QObject's destructor, so verify the live type.
+        if (!dynamic_cast<QsciScintilla *>(observed.data()))
+            return false;
         const bool inEditor = object == view || object == view->viewport();
         if (event->type() == QEvent::ApplicationDeactivate ||
             (event->type() == QEvent::WindowDeactivate && object == view->window())) {
@@ -350,6 +355,10 @@ void CodeNavigation::query(Editor *editor, int byte, bool type, bool preview, in
         report("此语言服务已禁用，可在“导航 → 语言服务”中启用。");
         return;
     }
+    if (!server.configurationError.isEmpty()) {
+        report(server.configurationError);
+        return;
+    }
     if (server.program.isEmpty() || !QFileInfo(server.program).isExecutable()) {
         report("找不到 " + profile.program + "，请在“导航 → 语言服务”中选择已安装的可执行文件。");
         return;
@@ -489,8 +498,15 @@ void CodeNavigation::filesChanged(const QHash<QString, QByteArray> &before,
         return;
     }
     cancelRequests();
-    for (auto client : clients)
-        client->filesChanged(changes);
+    for (const auto &id : clients.keys()) {
+        auto client = clients.value(id);
+        if (client->restartRequired(changes)) {
+            clients.remove(id);
+            client->stop();
+            QTimer::singleShot(1200, client, &QObject::deleteLater);
+        } else
+            client->filesChanged(changes);
+    }
 }
 void CodeNavigation::cancelRequests() {
     lookup.reset();
@@ -521,7 +537,7 @@ void CodeNavigation::configure() {
     cancelRequests();
     QDialog dialog(owner);
     dialog.setWindowTitle("语言服务");
-    dialog.resize(720, 460);
+    dialog.resize(760, 540);
     auto layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(22, 20, 22, 18);
     layout->setSpacing(14);
@@ -536,6 +552,8 @@ void CodeNavigation::configure() {
         QLineEdit *program;
         QPlainTextEdit *arguments;
         QLineEdit *interpreter;
+        QLineEdit *typescriptSdk;
+        QLineEdit *vuePlugin;
     };
     QList<Row> rows;
     auto profiles = navigation::builtinProfiles();
@@ -590,7 +608,22 @@ void CodeNavigation::configure() {
             interpreter->setPlaceholderText("自动使用项目 .venv；也可填写其他解释器的路径");
             form->addRow("项目 Python 解释器", interpreter);
         }
-        rows << Row{profile.id, enabled, program, arguments, interpreter};
+        QLineEdit *typescriptSdk = nullptr, *vuePlugin = nullptr;
+        if (profile.id == "javascript") {
+            typescriptSdk = new QLineEdit(QSettings().value(key + "typescriptSdk").toString());
+            typescriptSdk->setObjectName("typescriptSdk");
+            typescriptSdk->setPlaceholderText("自动查找项目或服务目录中的 typescript/lib");
+            form->addRow("TypeScript SDK", typescriptSdk);
+            vuePlugin = new QLineEdit(QSettings().value(key + "vuePlugin").toString());
+            vuePlugin->setObjectName("vuePlugin");
+            vuePlugin->setPlaceholderText("自动查找 @vue/typescript-plugin");
+            form->addRow("Vue 插件", vuePlugin);
+            auto tip = new QLabel("JS、TS 和 Vue 共用服务。路径别名读取 tsconfig.json / jsconfig.json；"
+                                  "Vue 需要官方 @vue/typescript-plugin。");
+            tip->setWordWrap(true);
+            form->addRow(tip);
+        }
+        rows << Row{profile.id, enabled, program, arguments, interpreter, typescriptSdk, vuePlugin};
         tabs->addTab(page, profile.name);
     }
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
@@ -604,6 +637,10 @@ void CodeNavigation::configure() {
             QSettings().setValue(key + "enabled", row.enabled->isChecked());
             if (row.interpreter)
                 QSettings().setValue(navigation::interpreterKey(root), row.interpreter->text().trimmed());
+            if (row.typescriptSdk)
+                QSettings().setValue(key + "typescriptSdk", row.typescriptSdk->text().trimmed());
+            if (row.vuePlugin)
+                QSettings().setValue(key + "vuePlugin", row.vuePlugin->text().trimmed());
             QSettings().setValue(key + "program", row.program->text().trimmed());
             QSettings().setValue(key + "arguments",
                                  row.arguments->toPlainText().split('\n', Qt::SkipEmptyParts));

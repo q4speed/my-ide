@@ -120,3 +120,5 @@ Vue 使用随 `ide_languages` 静态资源打包的描述式语言包；`embedde
 `apps/desktop/extensionmanager.*` 负责扩展清单列表、来源/版本/错误展示和本地注册编排，复用现有注册器验证而不另造插件执行器。`ProjectWindow::applyExtensions` 统一刷新菜单、运行提供者、普通编辑页及历史预览；全局修订使其他项目切回时应用变更。列表列宽和详情分隔条接入 layoutstate，界面沿用统一主题。
 
 `ide_navigation` 只依赖进程监管、语言注册与 Qt Core，负责受限 LSP 消息、文档版本同步、取消、URI/位置解析和轻量本地链接。`apps/desktop/codenavigation.*` 提供修饰键点击、可见提示、目标选择、项目导航历史及服务设置；ProjectWindow 负责页面装配与外部依赖只读打开。服务策略、当前语言范围和后续分期见 [代码导航](NAVIGATION.md)。
+
+Web 导航适配集中在 src/navigation/webservice.*（SDK/插件与共享服务配置）和 webaliases.*（有界、只读的 Vite 静态别名解析）。JS/TS/Vue 复用 Client 与界面，Vue 源码位置由官方 TypeScript 插件提供；启动设置屏障和配置变更重启由 Server 值描述，不向 Editor 增加逐语言分支。

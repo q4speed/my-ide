@@ -100,6 +100,13 @@ int mock(QString target, bool malformed, bool multi) {
             if (multi)
                 values << QJsonObject{{"uri", navigation::uri(target + ".second.hpp")}, {"range", range}};
             frame({{"jsonrpc", "2.0"}, {"id", object["id"]}, {"result", values}});
+        } else if (method == "workspace/executeCommand") {
+            if (params["command"].toString() == "fixture.error")
+                frame({{"jsonrpc", "2.0"},
+                       {"id", object["id"]},
+                       {"error", QJsonObject{{"code", -1}, {"message", "fixture setup failed"}}}});
+            else
+                frame({{"jsonrpc", "2.0"}, {"id", object["id"]}, {"result", true}});
         } else if (method == "shutdown")
             frame({{"jsonrpc", "2.0"}, {"id", object["id"]}, {"result", QJsonValue(QJsonValue::Null)}});
         else if (method == "exit")
@@ -236,6 +243,7 @@ int main(int argc, char **argv) {
                   .targets.isEmpty(),
               "remote link is not opened as a file");
         navigation::Server server{"mock", "cpp", app.applicationFilePath(), {"--mock", target}, {}, {}};
+        server.setupCommand = {{"command", "fixture.setup"}};
         navigation::Client client(server, root);
         QString original = "// 中文😀\nint value;\n";
         client.update(file, original);
@@ -269,6 +277,18 @@ int main(int argc, char **argv) {
         client.closeDocument(file);
         client.stop();
         check(await([&] { return !client.running(); }), "mock stopped");
+        auto invalidSetup = server;
+        invalidSetup.setupCommand = {{"command", "fixture.error"}};
+        navigation::Client setupFailure(invalidSetup, root);
+        setupFailure.update(file, "x");
+        done = false;
+        setupFailure.query(file, 0, 0, false, [&](auto value) {
+            reply = value;
+            done = true;
+        });
+        check(await([&] { return done; }) && reply.error.contains("fixture setup failed"),
+              "failed initialization command reports error instead of querying unconfigured service");
+        check(await([&] { return !setupFailure.running(); }), "failed setup process reaped");
         server.arguments = {"--mock-bad", target};
         navigation::Client malformed(server, root);
         malformed.update(file, "x");
